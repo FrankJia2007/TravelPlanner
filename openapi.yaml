@@ -1,0 +1,915 @@
+openapi: 3.1.0
+info:
+  title: Travel Planner API
+  version: 0.1.0-draft
+  description: |
+    Single source of truth for the HTTP contract between the frontend and the backend.
+    Source: "202609 Team 1" design doc (Dec 6) and the Group 2 Technical Design Document (Dec 7),
+    with the team decisions of Dec 13 applied:
+      - est_cost is the TOTAL for all travelers (not per person).
+      - A trip can be created empty; calling /ai/generate afterwards is optional.
+      - Authentication is a cookie session (Spring Session JDBC), not a Bearer JWT.
+      - 400 details is a flat map: request field path -> message.
+
+    Change process: edit this file in a PR labelled `contract`, get a review from the
+    other side (frontend <-> Group 2, or Group 1 for /auth), then change the code.
+
+    ## Authentication and CSRF
+    - The session cookie (`SESSION`, HttpOnly, Secure, SameSite=Lax) is set by /auth/signin and /auth/signup.
+    - The frontend calls `/api/v1/*` on its own origin; Next.js rewrites forward them to the backend,
+      so cookies are first-party and no CORS is needed.
+    - Every POST, PUT, PATCH and DELETE must send header `X-XSRF-TOKEN` with the value of the
+      `XSRF-TOKEN` cookie. Call GET /auth/csrf once on app load to make sure the cookie exists.
+      A missing or wrong token returns 403 FORBIDDEN.
+    - Every endpoint except /auth/signup, /auth/signin and /auth/csrf requires a session; without one it returns 401 UNAUTHORIZED.
+
+    ## Formats
+    - IDs are UUID strings. Dates are ISO 8601 (2027-03-10). Timestamps are ISO 8601 UTC.
+    - Item times are local times in the trip city, HH:mm. An end_time earlier than start_time is on the next day; it may not equal start_time.
+    - Money is {"amount": number, "currency": ISO 4217}. All amounts in a trip use the trip currency.
+    - Field names are snake_case everywhere.
+    - A trip owned by another user returns 404 TRIP_NOT_FOUND (never 403), so its existence is not revealed.
+
+    ## Status
+    Operations tagged `x-status: draft` are not yet confirmed by their owners.
+
+servers:
+  - url: /api/v1
+
+security:
+  - sessionCookie: []
+
+tags:
+  - name: auth
+    description: Group 1 — user management (DRAFT, to be confirmed by Group 1)
+  - name: trips
+    description: Group 2 — trips and itineraries
+  - name: ai
+    description: Group 2 — AI jobs (the AI itself is Group 3, behind a Java interface, never HTTP)
+  - name: places
+    description: Group 2 — place search and registration
+
+paths:
+  # ---------------------------------------------------------------- auth (Group 1, DRAFT)
+  /auth/csrf:
+    get:
+      tags: [auth]
+      x-status: draft
+      operationId: getCsrfToken
+      summary: Make sure the XSRF-TOKEN cookie is set
+      security: []
+      responses:
+        "204":
+          description: The XSRF-TOKEN cookie is set on the response.
+
+  /auth/signup:
+    post:
+      tags: [auth]
+      x-status: draft
+      operationId: signUp
+      summary: Create an account and sign in
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SignUpRequest" }
+      responses:
+        "201":
+          description: Account created; the session cookie is set.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "409":
+          description: EMAIL_TAKEN
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /auth/signin:
+    post:
+      tags: [auth]
+      x-status: draft
+      operationId: signIn
+      summary: Sign in and start a session
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SignInRequest" }
+      responses:
+        "200":
+          description: Signed in; the session cookie is set. The session ID is rotated.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401":
+          description: INVALID_CREDENTIALS (the message does not say whether the email exists)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /auth/signout:
+    post:
+      tags: [auth]
+      x-status: draft
+      operationId: signOut
+      summary: End the session
+      responses:
+        "204":
+          description: Session invalidated and cookie cleared.
+
+  /auth/me:
+    get:
+      tags: [auth]
+      x-status: draft
+      operationId: getCurrentUser
+      summary: The signed-in user; used by the frontend sign-in guard
+      responses:
+        "200":
+          description: Current user
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  # ---------------------------------------------------------------- trips (Group 2)
+  /trips:
+    post:
+      tags: [trips]
+      operationId: createTrip
+      summary: Create a trip with one empty day per date
+      description: |
+        The frontend sends the city's Google place ID from Places Autocomplete (cities only).
+        The backend looks it up and sets city, timezone, city_lat and city_lng.
+        The trip starts empty. Calling POST /trips/{tripId}/ai/generate afterwards is optional.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateTripRequest" }
+            example:
+              city_place_id: ChIJ51cu8IcbXWARiRtXIothAS4
+              start_date: "2027-03-10"
+              end_date: "2027-03-14"
+              traveler_count: 2
+              budget: { amount: 300000, currency: JPY }
+              preferences: { styles: [culture, food], pace: relaxed }
+      responses:
+        "201":
+          description: The new trip, version 1, one empty day per date, empty unscheduled list, generation null.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Trip" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "502": { $ref: "#/components/responses/UpstreamError" }
+    get:
+      tags: [trips]
+      operationId: listTrips
+      summary: List the caller's trips, most recently updated first
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+      responses:
+        "200":
+          description: Deleted trips are left out; trips is empty if there are none.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TripList" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /trips/{tripId}:
+    parameters:
+      - $ref: "#/components/parameters/TripId"
+    get:
+      tags: [trips]
+      operationId: getTrip
+      summary: Full trip in the Itinerary API schema
+      responses:
+        "200":
+          description: Days ordered by day_index, items in display order, unscheduled items and the latest generate job.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Trip" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/TripNotFound" }
+    patch:
+      tags: [trips]
+      operationId: updateTrip
+      summary: Update trip basics
+      description: |
+        Omitted fields stay unchanged. City and timezone cannot change.
+        Days are matched by day_index and keep their content with the new dates.
+        Longer trip: empty days are added at the end. Shorter trip: days are removed from the end,
+        their items move to unscheduled with start_time and end_time cleared, and their hotels are removed.
+        A date change writes a trip_versions snapshot with source edit_basics.
+        Changing preferences does not regenerate the itinerary.
+        The budget currency cannot change once an item has an est_cost.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateTripRequest" }
+            example: { version: 4, start_date: "2027-03-10", end_date: "2027-03-12" }
+      responses:
+        "200":
+          description: The full trip with its new version.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Trip" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/TripNotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    delete:
+      tags: [trips]
+      operationId: deleteTrip
+      summary: Soft delete a trip
+      description: Sets deleted_at. The result of a running AI job for the trip is discarded. Later requests return 404.
+      responses:
+        "204": { description: Deleted. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/TripNotFound" }
+
+  /trips/{tripId}/itinerary:
+    parameters:
+      - $ref: "#/components/parameters/TripId"
+    put:
+      tags: [trips]
+      operationId: saveItinerary
+      summary: Save the whole itinerary
+      description: |
+        In one transaction: update items whose item_id exists in this trip, create the others,
+        delete stored items missing from the request, rewrite sort_order, increment version,
+        and write a trip_versions snapshot with source manual_save.
+        The order of each array is the display order. Omitted optional fields are cleared.
+        The frontend generates item_id (UUID v4) for items it adds.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SaveItineraryRequest" }
+      responses:
+        "200":
+          description: Saved.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SaveItineraryResponse" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/TripNotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  # ---------------------------------------------------------------- AI jobs (Group 2)
+  /trips/{tripId}/ai/generate:
+    parameters:
+      - $ref: "#/components/parameters/TripId"
+    post:
+      tags: [ai]
+      operationId: startGeneration
+      summary: Generate the first itinerary for an empty trip
+      description: |
+        No body; trip basics and preferences are read from the database.
+        The backend calls AiWorkflowService.generate (Group 3), validates the output
+        (no hotels), resolves place names with Places Text Search, and stores the result
+        as a new version with source ai_generate. Hotels are never added or changed.
+        Places without a Google match are stored as the user's custom places with resolved false.
+        While the job is pending or running, PUT /itinerary and PATCH /trips/{tripId} return 409 JOB_IN_PROGRESS.
+        A job running longer than 120 seconds fails with AI_TIMEOUT.
+        The frontend polls GET /ai-jobs/{jobId} every 2 seconds and reloads the trip on success.
+      responses:
+        "202":
+          description: Job accepted.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AiJobAccepted" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/TripNotFound" }
+        "409":
+          description: TRIP_NOT_EMPTY if the trip already has items; JOB_IN_PROGRESS if a job is running.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /trips/{tripId}/ai/chat:
+    parameters:
+      - $ref: "#/components/parameters/TripId"
+    post:
+      tags: [ai]
+      operationId: startChat
+      summary: Chat about the current, possibly unsaved itinerary
+      description: |
+        The backend keeps no chat history; the client sends up to 10 recent messages.
+        If a preview is open, the client sends the preview as the itinerary.
+        The AI may propose a full itinerary. Existing items keep their item_id; the backend
+        assigns UUIDs to new items and resolves new places so every proposed place has a place_id.
+        Hotel fields are copied from the request; the AI never suggests or changes hotels.
+        Nothing is written to the trip: only PUT /itinerary stores a change.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChatRequest" }
+      responses:
+        "202":
+          description: Job accepted.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AiJobAccepted" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/TripNotFound" }
+        "409":
+          description: JOB_IN_PROGRESS
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  /ai-jobs/{jobId}:
+    parameters:
+      - name: jobId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [ai]
+      operationId: getAiJob
+      summary: Poll an AI job (every 2 seconds until succeeded or failed)
+      responses:
+        "200":
+          description: result is null unless status is succeeded.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AiJob" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: JOB_NOT_FOUND — the job does not exist, belongs to another user, or its trip was deleted.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  # ---------------------------------------------------------------- places (Group 2)
+  /places/search:
+    get:
+      tags: [places]
+      operationId: searchPlaces
+      summary: Search Google places by keyword and city
+      description: |
+        Calls Google Places Text Search on the server (the Places key never reaches the browser).
+        Does not create database rows; results have no internal place_id.
+        To use a result, send it to POST /places. The frontend should display Google attribution.
+      parameters:
+        - name: query
+          in: query
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 200 }
+        - name: city
+          in: query
+          description: Search hint, not a strict boundary.
+          schema: { type: string, maxLength: 100 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 20, default: 10 }
+      responses:
+        "200":
+          description: places is empty if nothing matched.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlaceSearchResponse" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "502": { $ref: "#/components/responses/UpstreamError" }
+
+  /places:
+    post:
+      tags: [places]
+      operationId: addPlace
+      summary: Store a Google place or create a custom place
+      description: |
+        A Google place is looked up by google_place_id and reused if it exists.
+        category is mapped from types: lodging -> hotel; restaurant, cafe, bar -> restaurant;
+        tourist_attraction, museum, park -> attraction; anything else -> other.
+        A custom place is visible only to its creator.
+        This does not add the place to a trip; only PUT /itinerary does.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AddPlaceRequest" }
+      responses:
+        "200":
+          description: The Google place already existed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Place" }
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Place" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: SESSION
+
+  parameters:
+    TripId:
+      name: tripId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  responses:
+    ValidationError:
+      description: VALIDATION_ERROR. details maps each invalid field path to its message.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+          example:
+            error:
+              code: VALIDATION_ERROR
+              message: Some fields are invalid
+              details:
+                end_date: Must be on or after start_date
+                "days[0].items[2].end_time": Cannot equal start_time
+    Unauthorized:
+      description: UNAUTHORIZED — no valid session. The frontend keeps unsaved edits in sessionStorage, goes to sign in, then restores them.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    TripNotFound:
+      description: TRIP_NOT_FOUND — missing, deleted, or owned by another user.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    Conflict:
+      description: |
+        VERSION_CONFLICT when version is stale (details.current_version is set; the frontend keeps
+        local edits and asks the user to reload), or JOB_IN_PROGRESS while an AI job is running.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+          example:
+            error:
+              code: VERSION_CONFLICT
+              message: Trip was changed elsewhere
+              details: { current_version: 5 }
+    UpstreamError:
+      description: UPSTREAM_ERROR — Google failed or timed out; offer a retry.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  schemas:
+    # ------------------------------------------------------------ common
+    ErrorCode:
+      type: string
+      enum:
+        - VALIDATION_ERROR
+        - UNAUTHORIZED
+        - FORBIDDEN
+        - INVALID_CREDENTIALS
+        - EMAIL_TAKEN
+        - TRIP_NOT_FOUND
+        - JOB_NOT_FOUND
+        - VERSION_CONFLICT
+        - JOB_IN_PROGRESS
+        - TRIP_NOT_EMPTY
+        - UPSTREAM_ERROR
+        - INTERNAL_ERROR
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { $ref: "#/components/schemas/ErrorCode" }
+            message: { type: string, description: Human-readable; not for program logic. }
+            details:
+              type: [object, "null"]
+              additionalProperties: true
+              description: For VALIDATION_ERROR, field path -> message. For VERSION_CONFLICT, {current_version}.
+
+    Uuid: { type: string, format: uuid }
+    LocalTime:
+      type: string
+      pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+      description: HH:mm local time in the trip city.
+    CurrencyCode:
+      type: string
+      pattern: "^[A-Z]{3}$"
+      description: ISO 4217.
+    Money:
+      type: object
+      required: [amount, currency]
+      properties:
+        amount: { type: number, minimum: 0 }
+        currency: { $ref: "#/components/schemas/CurrencyCode" }
+    Budget:
+      type: object
+      description: Total for ALL travelers, excluding hotels and round-trip flights. amount may be null (no limit).
+      required: [currency]
+      properties:
+        amount: { type: [number, "null"], minimum: 0 }
+        currency: { $ref: "#/components/schemas/CurrencyCode" }
+
+    ItemType:
+      type: string
+      enum: [attraction, restaurant, transport, custom, other]
+    PlaceCategory:
+      type: string
+      enum: [attraction, restaurant, hotel, other]
+    TransportMode:
+      type: string
+      enum: [WALK, DRIVE, TRANSIT, BICYCLE]
+    TravelStyle:
+      type: string
+      enum: [shopping, food, culture, nature]
+    Pace:
+      type: string
+      enum: [relaxed, moderate, packed]
+      description: relaxed 2–3 places a day, moderate 4–5, packed 6+; restaurants not counted.
+
+    # ------------------------------------------------------------ auth (DRAFT)
+    User:
+      type: object
+      required: [user_id, email]
+      properties:
+        user_id: { $ref: "#/components/schemas/Uuid" }
+        email: { type: string, format: email }
+        display_name: { type: [string, "null"], maxLength: 50 }
+    SignUpRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, minLength: 8, maxLength: 128 }
+        display_name: { type: string, maxLength: 50 }
+    SignInRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string }
+
+    # ------------------------------------------------------------ trips
+    Preferences:
+      type: object
+      properties:
+        must_visit_place_ids:
+          type: array
+          items: { $ref: "#/components/schemas/Uuid" }
+          description: Places registered with POST /places. Generation must include all of them.
+        must_do:
+          type: array
+          maxItems: 10
+          items: { type: string, maxLength: 200 }
+        styles:
+          type: array
+          items: { $ref: "#/components/schemas/TravelStyle" }
+        pace: { $ref: "#/components/schemas/Pace" }
+        transport_modes:
+          type: array
+          items: { $ref: "#/components/schemas/TransportMode" }
+
+    CreateTripRequest:
+      type: object
+      required: [city_place_id, start_date, end_date, traveler_count, budget]
+      properties:
+        city_place_id: { type: string, description: Google place ID of a city. }
+        title: { type: string, maxLength: 100, description: "If omitted: '{city} trip'." }
+        start_date: { type: string, format: date }
+        end_date: { type: string, format: date, description: On or after start_date; at most 30 days in total. }
+        traveler_count: { type: integer, minimum: 1, maximum: 20 }
+        budget: { $ref: "#/components/schemas/Budget" }
+        preferences: { $ref: "#/components/schemas/Preferences" }
+
+    UpdateTripRequest:
+      type: object
+      required: [version]
+      properties:
+        version: { type: integer, description: Version the client loaded. }
+        title: { type: string, maxLength: 100 }
+        start_date: { type: string, format: date }
+        end_date: { type: string, format: date }
+        traveler_count: { type: integer, minimum: 1, maximum: 20 }
+        budget: { $ref: "#/components/schemas/Budget" }
+        preferences:
+          $ref: "#/components/schemas/Preferences"
+          description: Replaced as a whole.
+
+    TripSummary:
+      type: object
+      required: [trip_id, title, city, start_date, end_date, updated_at]
+      properties:
+        trip_id: { $ref: "#/components/schemas/Uuid" }
+        title: { type: string }
+        city: { type: string }
+        start_date: { type: string, format: date }
+        end_date: { type: string, format: date }
+        updated_at: { type: string, format: date-time }
+    TripList:
+      type: object
+      required: [trips, total]
+      properties:
+        trips:
+          type: array
+          items: { $ref: "#/components/schemas/TripSummary" }
+        total: { type: integer }
+
+    Place:
+      type: object
+      required: [place_id, name, category, resolved, tags]
+      properties:
+        place_id: { $ref: "#/components/schemas/Uuid" }
+        google_place_id: { type: [string, "null"] }
+        name: { type: string }
+        category: { $ref: "#/components/schemas/PlaceCategory" }
+        address: { type: [string, "null"] }
+        lat: { type: [number, "null"], description: Null when resolved is false. }
+        lng: { type: [number, "null"], description: Null when resolved is false. }
+        tags:
+          type: array
+          items: { type: string }
+        resolved:
+          type: boolean
+          description: false when an AI-named place had no Google match. The map skips it; the list shows a notice.
+
+    Item:
+      type: object
+      required: [item_id, type, place, title, start_time, end_time, est_cost, transport_mode, notes]
+      properties:
+        item_id: { $ref: "#/components/schemas/Uuid" }
+        type: { $ref: "#/components/schemas/ItemType" }
+        place:
+          oneOf:
+            - $ref: "#/components/schemas/Place"
+            - type: "null"
+          description: Null for items without a place (e.g. free time); the list shows title.
+        title: { type: [string, "null"], maxLength: 200 }
+        start_time:
+          oneOf: [{ $ref: "#/components/schemas/LocalTime" }, { type: "null" }]
+        end_time:
+          oneOf: [{ $ref: "#/components/schemas/LocalTime" }, { type: "null" }]
+        est_cost:
+          oneOf: [{ $ref: "#/components/schemas/Money" }, { type: "null" }]
+          description: Estimated cost for ALL travelers, in the trip currency.
+        transport_mode:
+          oneOf: [{ $ref: "#/components/schemas/TransportMode" }, { type: "null" }]
+          description: Mode to the next item.
+        notes: { type: [string, "null"], maxLength: 1000 }
+
+    Day:
+      type: object
+      required: [day_id, day_index, date, theme, hotel, hotel_notes, items]
+      properties:
+        day_id: { $ref: "#/components/schemas/Uuid" }
+        day_index: { type: integer, minimum: 1 }
+        date: { type: string, format: date }
+        theme: { type: [string, "null"], maxLength: 100 }
+        hotel:
+          oneOf: [{ $ref: "#/components/schemas/Place" }, { type: "null" }]
+          description: Hotel for that night, added by the user. The AI never sets it.
+        hotel_notes: { type: [string, "null"], maxLength: 1000 }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Item" }
+
+    Itinerary:
+      type: object
+      required: [days, unscheduled]
+      properties:
+        days:
+          type: array
+          items: { $ref: "#/components/schemas/Day" }
+        unscheduled:
+          type: array
+          items: { $ref: "#/components/schemas/Item" }
+
+    Generation:
+      type: object
+      required: [job_id, status, error_code]
+      properties:
+        job_id: { $ref: "#/components/schemas/Uuid" }
+        status: { $ref: "#/components/schemas/AiJobStatus" }
+        error_code:
+          oneOf: [{ $ref: "#/components/schemas/AiErrorCode" }, { type: "null" }]
+
+    Trip:
+      allOf:
+        - type: object
+          required:
+            [trip_id, title, city, timezone, city_place_id, city_lat, city_lng, start_date, end_date,
+             traveler_count, budget, preferences, version, generation]
+          properties:
+            trip_id: { $ref: "#/components/schemas/Uuid" }
+            title: { type: string, maxLength: 100 }
+            city: { type: string }
+            timezone: { type: string, description: "IANA timezone, e.g. Asia/Tokyo." }
+            city_place_id: { type: string }
+            city_lat: { type: number }
+            city_lng: { type: number }
+            start_date: { type: string, format: date }
+            end_date: { type: string, format: date }
+            traveler_count: { type: integer, minimum: 1, maximum: 20 }
+            budget: { $ref: "#/components/schemas/Budget" }
+            preferences: { $ref: "#/components/schemas/Preferences" }
+            version: { type: integer, minimum: 1 }
+            generation:
+              oneOf: [{ $ref: "#/components/schemas/Generation" }, { type: "null" }]
+              description: Latest generate job, or null. Lets the page show progress or retry after a reload.
+        - $ref: "#/components/schemas/Itinerary"
+
+    # ------------------------------------------------------------ save itinerary
+    ItemInput:
+      type: object
+      description: |
+        place_id is required unless type is custom or transport.
+        title is required when there is no place_id.
+      required: [item_id, type]
+      properties:
+        item_id:
+          $ref: "#/components/schemas/Uuid"
+          description: Generated by the frontend for manually added items, by the backend for AI-proposed items.
+        type: { $ref: "#/components/schemas/ItemType" }
+        place_id: { $ref: "#/components/schemas/Uuid" }
+        title: { type: string, maxLength: 200 }
+        start_time: { $ref: "#/components/schemas/LocalTime" }
+        end_time: { $ref: "#/components/schemas/LocalTime" }
+        est_cost:
+          $ref: "#/components/schemas/Money"
+          description: Estimated cost for ALL travelers; currency must equal the trip currency.
+        transport_mode: { $ref: "#/components/schemas/TransportMode" }
+        notes: { type: string, maxLength: 1000 }
+
+    DayInput:
+      type: object
+      required: [day_id, items]
+      properties:
+        day_id: { $ref: "#/components/schemas/Uuid" }
+        theme: { type: string, maxLength: 100 }
+        hotel_place_id: { $ref: "#/components/schemas/Uuid" }
+        hotel_notes: { type: string, maxLength: 1000 }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ItemInput" }
+
+    ItineraryInput:
+      type: object
+      required: [days, unscheduled]
+      properties:
+        days:
+          type: array
+          description: One entry per existing day.
+          items: { $ref: "#/components/schemas/DayInput" }
+        unscheduled:
+          type: array
+          items: { $ref: "#/components/schemas/ItemInput" }
+
+    SaveItineraryRequest:
+      allOf:
+        - type: object
+          required: [version]
+          properties:
+            version: { type: integer, description: Version the client loaded. }
+        - $ref: "#/components/schemas/ItineraryInput"
+
+    SaveItineraryResponse:
+      type: object
+      required: [trip_id, version, saved_at]
+      properties:
+        trip_id: { $ref: "#/components/schemas/Uuid" }
+        version: { type: integer }
+        saved_at: { type: string, format: date-time }
+
+    # ------------------------------------------------------------ AI jobs
+    AiJobType:
+      type: string
+      enum: [generate, chat]
+    AiJobStatus:
+      type: string
+      enum: [pending, running, succeeded, failed]
+    AiErrorCode:
+      type: string
+      enum: [AI_TIMEOUT, AI_INVALID_OUTPUT, AI_FAILED]
+
+    ChatMessage:
+      type: object
+      required: [role, content]
+      properties:
+        role: { type: string, enum: [user, assistant] }
+        content: { type: string, minLength: 1, maxLength: 2000 }
+
+    ChatRequest:
+      type: object
+      required: [messages, itinerary]
+      properties:
+        messages:
+          type: array
+          minItems: 1
+          maxItems: 10
+          description: Oldest first; the last one is from the user.
+          items: { $ref: "#/components/schemas/ChatMessage" }
+        itinerary:
+          $ref: "#/components/schemas/ItineraryInput"
+          description: Current itinerary including unsaved edits, or the open preview.
+
+    AiJobAccepted:
+      type: object
+      required: [job_id, status]
+      properties:
+        job_id: { $ref: "#/components/schemas/Uuid" }
+        status: { type: string, const: pending }
+
+    GenerateResult:
+      type: object
+      required: [version, unresolved_places]
+      properties:
+        version: { type: integer, description: Trip version after generation. }
+        unresolved_places:
+          type: array
+          items: { type: string }
+          description: Names stored with resolved false.
+
+    ChatResult:
+      type: object
+      required: [reply, proposed_itinerary]
+      properties:
+        reply: { type: string, description: "Shown in the chat, in the user's language." }
+        proposed_itinerary:
+          oneOf: [{ $ref: "#/components/schemas/Itinerary" }, { type: "null" }]
+          description: Full proposed itinerary, or null when the AI only answers. Show as a preview, diff by item_id.
+
+    AiJob:
+      type: object
+      required: [job_id, trip_id, type, status, error_code, result]
+      properties:
+        job_id: { $ref: "#/components/schemas/Uuid" }
+        trip_id: { $ref: "#/components/schemas/Uuid" }
+        type: { $ref: "#/components/schemas/AiJobType" }
+        status: { $ref: "#/components/schemas/AiJobStatus" }
+        error_code:
+          oneOf: [{ $ref: "#/components/schemas/AiErrorCode" }, { type: "null" }]
+        result:
+          oneOf:
+            - $ref: "#/components/schemas/GenerateResult"
+            - $ref: "#/components/schemas/ChatResult"
+            - type: "null"
+          description: GenerateResult when type is generate, ChatResult when type is chat; null unless succeeded.
+
+    # ------------------------------------------------------------ places
+    PlaceSearchResult:
+      type: object
+      required: [source, google_place_id, name]
+      properties:
+        source: { type: string, const: google }
+        google_place_id: { type: string }
+        name: { type: string }
+        address: { type: string }
+        city: { type: string }
+        lat: { type: number }
+        lng: { type: number }
+        types:
+          type: array
+          items: { type: string }
+        category: { $ref: "#/components/schemas/PlaceCategory" }
+      description: Optional fields may be absent. A result without lat/lng cannot be sent to POST /places yet.
+    PlaceSearchResponse:
+      type: object
+      required: [places]
+      properties:
+        places:
+          type: array
+          items: { $ref: "#/components/schemas/PlaceSearchResult" }
+
+    AddPlaceRequest:
+      type: object
+      description: google_place_id and types are for source google only; city is required for source custom.
+      required: [source, name, lat, lng]
+      properties:
+        source: { type: string, enum: [google, custom] }
+        google_place_id: { type: string }
+        name: { type: string, maxLength: 200, description: Up to 100 characters for custom places. }
+        lat: { type: number, minimum: -90, maximum: 90 }
+        lng: { type: number, minimum: -180, maximum: 180 }
+        types:
+          type: array
+          items: { type: string }
+        address: { type: string }
+        city: { type: string, maxLength: 100 }
