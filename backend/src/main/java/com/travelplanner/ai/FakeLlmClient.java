@@ -3,10 +3,11 @@ package com.travelplanner.ai;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.time.LocalDate;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 @Component
-// TODO(ai): Confirm the provider with Group 3 before adding a live client.
+@Profile("!ai-live")
 final class FakeLlmClient implements LlmClient {
   public String complete(Task task, ObjectNode input) {
     return switch (task) {
