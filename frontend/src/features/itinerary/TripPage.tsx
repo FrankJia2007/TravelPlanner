@@ -1,4 +1,6 @@
 "use client";
+import ActivityDialog from "./components/ActivityDialog";
+import { customActivity, overlapWarnings } from "./activities";
 import { useState } from "react";
 import Button from "@/components/ui/Button";
 import Spinner from "@/components/ui/Spinner";
@@ -33,7 +35,7 @@ export default function TripPage({ tripId }: { tripId: string }) {
         </Toast>
       )}
       <Workspace
-        key={tripId + (empty ? (trip.generation?.status ?? "empty") : "ready")}
+        key={tripId}
         trip={trip}
         empty={empty}
         generating={active || start.isPending}
@@ -56,6 +58,7 @@ function Workspace({
   generate: () => void;
   failure?: string;
 }) {
+  const [addDay, setAddDay] = useState<string | null>(null);
   const [tab, switchTo] = useState("Itinerary");
   const [confirmReload, setConfirmReload] = useState(false);
   const {
@@ -66,12 +69,37 @@ function Workspace({
     busy,
     changes,
     save,
+    checkJob,
     chat,
     reload,
     leave,
   } = useTripEditor(trip);
   const { mode, preview, messages, selectedDayIndex, selectedItemId } = state;
-  const message = failure ?? save.error?.message ?? chat.error?.message;
+  const message =
+    mode === "conflict"
+      ? "The saved trip has changed. Your draft is still here."
+      : mode === "checkingJob"
+        ? (checkJob.error?.message ?? "Checking AI job status…")
+        : (failure ??
+          (save.error &&
+          "code" in save.error &&
+          save.error.code === "JOB_IN_PROGRESS"
+            ? undefined
+            : save.error?.message) ??
+          chat.error?.message);
+  const canGenerate = empty && !dirty && !preview && !busy;
+  const destinations = [
+    ...shown.days.map((day) => ({
+      dayId: day.day_id,
+      label: "Day " + day.day_index,
+      size: day.items.length,
+    })),
+    {
+      dayId: "unscheduled",
+      label: "Unscheduled",
+      size: shown.unscheduled.length,
+    },
+  ];
   const shared = {
     days: shown.days,
     selectedDayIndex,
@@ -88,11 +116,16 @@ function Workspace({
         isSaving={mode === "saving"}
         onSave={() => save.mutate()}
         onLeave={leave}
-        empty={empty}
+        empty={empty && !dirty}
       />
       {message && (
         <Toast>
           {message}{" "}
+          {mode === "checkingJob" && checkJob.isError && (
+            <button className="underline" onClick={() => checkJob.mutate()}>
+              Retry
+            </button>
+          )}
           {mode === "conflict" && (
             <button
               className="underline"
@@ -153,16 +186,32 @@ function Workspace({
             "w-full overflow-y-auto border-r bg-card p-5 lg:block lg:w-panel"
           }
         >
+          {addDay && !locked && !generating && (
+            <ActivityDialog
+              currency={trip.budget.currency}
+              onClose={() => setAddDay(null)}
+              onSubmit={(fields) =>
+                state.addItem(addDay, customActivity(fields))
+              }
+            />
+          )}
           <ItineraryPanel
             {...shared}
-            empty={empty}
+            currency={trip.budget.currency}
+            warnings={overlapWarnings(shown.days)}
+            destinations={destinations}
+            unscheduled={shown.unscheduled}
+            onAddItem={setAddDay}
+            onMoveItem={state.moveItem}
+            onRemoveItem={state.removeItem}
+            empty={canGenerate || (empty && generating)}
             generation={trip.generation}
             generating={generating}
             onRetry={generate}
             onSelectDay={state.selectDay}
             onUpdateItem={state.updateItem}
             itemErrors={state.itemErrors}
-            readOnly={locked}
+            readOnly={locked || generating}
           />
         </section>
         <div

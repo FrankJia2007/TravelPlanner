@@ -1,7 +1,20 @@
-import type { Item } from "@/lib/types/itinerary";
-import Input from "@/components/ui/Input";
+import TimePicker24 from "./TimePicker24";
+import { Controller, useForm } from "react-hook-form";
+import Button from "@/components/ui/Button";
+import type { Item, ItemPatch, MoveTarget } from "@/lib/types/itinerary";
+import { useState } from "react";
+import ActivityDialog from "./ActivityDialog";
+import type { Destination } from "./ItemList";
+import Select from "@/components/ui/Select";
+import Modal from "@/components/ui/Modal";
 export default function ItineraryItemCard({
   item,
+  dayId,
+  warnings,
+  destinations,
+  currency,
+  onMove,
+  onRemove,
   index,
   isSelected,
   isChanged,
@@ -11,17 +24,25 @@ export default function ItineraryItemCard({
   onEdit,
 }: {
   item: Item;
+  dayId: string;
+  warnings?: string[];
+  destinations: Destination[];
+  currency: string;
+  onMove: (target: MoveTarget) => void;
+  onRemove: () => void;
   index: number;
   isSelected: boolean;
   isChanged: boolean;
   error?: string;
   readOnly: boolean;
   onSelect: () => void;
-  onEdit: (patch: Pick<Item, "title">) => void;
+  onEdit: (patch: ItemPatch) => void;
 }) {
+  const [dialog, show] = useState<"edit" | "remove" | null>(null);
+  const close = () => show(null);
   return (
     <article
-      className="mb-3 rounded-xl border p-4 data-[selected=true]:border-brand data-[selected=true]:bg-warning-soft"
+      className="mb-3 rounded-xl border p-4 data-[selected=true]:border-brand data-[selected=true]:bg-muted"
       data-selected={isSelected}
     >
       <button
@@ -32,41 +53,102 @@ export default function ItineraryItemCard({
         <span className="grid size-7 shrink-0 place-items-center rounded-full bg-primary text-sm text-card">
           {index + 1}
         </span>
-        <span>
+        <span className="min-w-0">
           <span className="font-mono text-xs text-muted-foreground">
-            {item.start_time} – {item.end_time}{" "}
+            {[item.start_time, item.end_time].filter(Boolean).join(" – ") ||
+              "Time flexible"}{" "}
             {item.start_time && item.end_time && item.end_time < item.start_time
               ? "(+1 day)"
               : ""}
           </span>
-          <strong className="block">
+          <strong className="block break-words">
             {item.title ?? item.place?.name}
             {isChanged && (
-              <span className="ml-2 text-xs text-warning-ink">Updated</span>
+              <span className="ml-2 text-xs text-diff-changed-ink">
+                Updated
+              </span>
             )}
           </strong>
+          {item.notes && (
+            <span className="block break-words text-sm text-muted-foreground">
+              {item.notes}
+            </span>
+          )}
+        </span>
+        <span
+          className={
+            item.est_cost
+              ? "ml-auto font-mono"
+              : "ml-auto font-mono text-muted-foreground"
+          }
+        >
+          {item.est_cost?.amount ?? 0}
         </span>
       </button>
-      {isSelected && !readOnly && (
-        <form
-          className="mt-3 flex gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            onEdit({
-              title: String(new FormData(e.currentTarget).get("title")),
-            });
-          }}
+      {warnings && (
+        <div
+          role="status"
+          className="mt-3 rounded-md border-l-4 border-warning bg-warning-soft p-3 text-sm text-warning-ink"
         >
-          <Input
-            aria-label="Activity title"
-            className="min-w-0 flex-1 rounded-md border bg-card p-2 text-sm"
-            name="title"
-            maxLength={200}
-            required
-            defaultValue={item.title ?? item.place?.name}
-          />
-          <button className="cursor-pointer text-sm font-medium">Update</button>
-        </form>
+          {warnings.map((message, i) => (
+            <p key={i}>{message}</p>
+          ))}
+        </div>
+      )}
+      {isSelected && !readOnly && (
+        <div className="mt-3 space-y-3 text-sm">
+          {dayId !== "unscheduled" && (
+            <TimeEditor
+              key={JSON.stringify([item.start_time, item.end_time])}
+              item={item}
+              onEdit={onEdit}
+            />
+          )}
+          <div className="flex flex-wrap justify-between gap-2 border-t pt-3 font-medium">
+            <button onClick={() => show("edit")}>Edit details</button>
+            <button className="text-destructive" onClick={() => show("remove")}>
+              Remove
+            </button>
+          </div>
+          <Select
+            aria-label="Move to"
+            value=""
+            onChange={(e) => {
+              const dest = destinations.find((d) => d.dayId === e.target.value);
+              if (dest) onMove({ dayId: dest.dayId, index: dest.size });
+            }}
+          >
+            <option disabled value="">
+              Move to…
+            </option>
+            {destinations
+              .filter((d) => d.dayId !== dayId)
+              .map((d) => (
+                <option key={d.dayId} value={d.dayId}>
+                  {d.label}
+                </option>
+              ))}
+          </Select>
+          {dialog === "edit" && (
+            <ActivityDialog
+              item={item}
+              currency={currency}
+              onClose={close}
+              onSubmit={onEdit}
+            />
+          )}
+          {dialog === "remove" && (
+            <Modal title="Remove activity?" onClose={close}>
+              <p>{item.title ?? item.place?.name}</p>
+              <div className="mt-4 flex justify-between">
+                <button onClick={close}>Cancel</button>
+                <button className="text-destructive" onClick={onRemove}>
+                  Remove
+                </button>
+              </div>
+            </Modal>
+          )}
+        </div>
       )}
 
       {error && (
@@ -76,5 +158,68 @@ export default function ItineraryItemCard({
       )}
       {item.place?.resolved === false && <p>Location unavailable on map</p>}
     </article>
+  );
+}
+
+function TimeEditor({
+  item,
+  onEdit,
+}: {
+  item: Item;
+  onEdit: (patch: ItemPatch) => void;
+}) {
+  const {
+    control,
+    handleSubmit,
+    setError,
+    formState: { errors },
+  } = useForm<{ start: string; end: string }>({
+    defaultValues: { start: item.start_time ?? "", end: item.end_time ?? "" },
+  });
+  return (
+    <form
+      className="grid grid-cols-2 gap-2 border-t pt-3"
+      onSubmit={handleSubmit(({ start, end }) => {
+        if (start && start === end) {
+          setError("root", { message: "Start and end times must differ." });
+          return;
+        }
+        onEdit({ start_time: start || null, end_time: end || null });
+      })}
+    >
+      <Controller
+        control={control}
+        name="start"
+        render={({ field }) => (
+          <TimePicker24
+            label="Start time"
+            value={field.value}
+            onChange={field.onChange}
+          />
+        )}
+      />
+      <Controller
+        control={control}
+        name="end"
+        render={({ field }) => (
+          <TimePicker24
+            label="End time"
+            value={field.value}
+            onChange={field.onChange}
+          />
+        )}
+      />
+      {errors.root && (
+        <p role="alert" className="col-span-2 text-destructive">
+          {errors.root.message}
+        </p>
+      )}
+      <div className="col-span-2 flex items-center justify-between gap-2">
+        <span className="text-xs text-muted-foreground">
+          Sorted by start time
+        </span>
+        <Button type="submit">Apply</Button>
+      </div>
+    </form>
   );
 }

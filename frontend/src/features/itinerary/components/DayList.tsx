@@ -5,7 +5,7 @@ import type { Day } from "@/lib/types/itinerary";
 export type DayListProps = ItemActions & {
   days: Day[];
   selectedDayIndex: number | null;
-  onSelectDay: (index: number) => void;
+  onSelectDay: (index: number | null) => void;
   children?: React.ReactNode;
 };
 export default function DayList({
@@ -18,6 +18,13 @@ export default function DayList({
   return (
     <>
       <div className="flex gap-2 overflow-x-auto pb-4">
+        <button
+          className="shrink-0 rounded-lg border px-4 text-sm font-semibold aria-pressed:bg-primary aria-pressed:text-card"
+          aria-pressed={selectedDayIndex === null}
+          onClick={() => onSelectDay(null)}
+        >
+          All days
+        </button>
         {days.map((d, i) => (
           <button
             key={d.day_id}
@@ -32,13 +39,12 @@ export default function DayList({
           </button>
         ))}
       </div>
-
-      {children ??
-        days.map((day, i) =>
-          selectedDayIndex === null || selectedDayIndex === i ? (
-            <DayCard key={day.day_id} day={day} {...actions} />
-          ) : null,
-        )}
+      {children}
+      {days.map((day, i) =>
+        selectedDayIndex === null || selectedDayIndex === i ? (
+          <DayCard key={day.day_id} day={day} {...actions} />
+        ) : null,
+      )}
     </>
   );
 }

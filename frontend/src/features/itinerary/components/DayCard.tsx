@@ -12,7 +12,15 @@ export default function DayCard({
           {day.items.length} stops
         </span>
       </h2>
-      <ItemList items={day.items} {...actions} />
+      <ItemList items={day.items} dayId={day.day_id} {...actions} />
+      {!actions.readOnly && (
+        <button
+          className="w-full rounded-lg border border-dashed py-3 text-sm font-semibold text-primary hover:bg-muted"
+          onClick={() => actions.onAddItem(day.day_id)}
+        >
+          + Add activity
+        </button>
+      )}
     </>
   );
 }

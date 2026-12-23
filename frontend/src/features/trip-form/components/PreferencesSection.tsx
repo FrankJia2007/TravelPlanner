@@ -8,7 +8,7 @@ export default function PreferencesSection({
   onChange,
 }: Field<Preferences>) {
   return (
-    <details className="border-y py-4 sm:col-span-2">
+    <details open className="border-y py-4 sm:col-span-2">
       <summary className="cursor-pointer">Travel preferences</summary>
       <StyleChips
         value={value.styles ?? []}

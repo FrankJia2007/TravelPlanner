@@ -1,8 +1,18 @@
+import {
+  chronological,
+  activitySchema,
+  itemsIn,
+  locate,
+  spliceItems,
+} from "./activities";
 import { createStore } from "zustand";
 import type {
   Trip,
   Itinerary,
   Item,
+  ItemPatch,
+  MoveTarget,
+  Day,
   ChatMessage,
   ChatResult,
 } from "@/lib/types/itinerary";
@@ -13,6 +23,7 @@ export type Mode =
   | "saving"
   | "aiPending"
   | "previewing"
+  | "checkingJob"
   | "conflict";
 type State = {
   baseline: Itinerary;
@@ -26,7 +37,17 @@ type State = {
   itemErrors: Record<string, string>;
   selectDay: (day: number | null) => void;
   selectItem: (id: string) => void;
-  updateItem: (id: string, patch: Partial<Pick<Item, "title">>) => void;
+  addItem: (dayId: string, item: Item) => void;
+  updateItem: (id: string, patch: ItemPatch) => void;
+  moveItem: (id: string, target: MoveTarget) => void;
+  removeItem: (id: string) => void;
+  setHotel: (
+    dayId: string,
+    hotel: Day["hotel"],
+    notes: Day["hotel_notes"],
+  ) => void;
+  receiveTrip: (trip: Trip) => void;
+  checkJob: () => void;
   reloadFromServer: (trip: Trip) => void;
   beginSave: () => void;
   saveSucceeded: (version: number) => void;
@@ -82,9 +103,23 @@ export function previewChanges(draft: Itinerary, preview: Itinerary | null) {
   }
   return { added, removed, changed, changedItemIds };
 }
-export function editor(trip: Trip) {
-  const baseline = { days: trip.days, unscheduled: trip.unscheduled };
+function serverMode(trip: Trip): Mode {
   const status = trip.generation?.status;
+  if (status === "running" || status === "pending") return "generating";
+  if (
+    status === "failed" &&
+    !trip.unscheduled.length &&
+    trip.days.every((day) => !day.items.length)
+  )
+    return "generateFailed";
+  return "editing";
+}
+export function editor(trip: Trip) {
+  const baseline = chronological({
+    days: trip.days,
+    unscheduled: trip.unscheduled,
+  });
+
   return createStore<State>((set, get) => ({
     baseline,
     draft: baseline,
@@ -94,41 +129,124 @@ export function editor(trip: Trip) {
     selectedItemId: null,
     messages: [],
     itemErrors: {},
-    mode:
-      status === "running" || status === "pending"
-        ? "generating"
-        : status === "failed"
-          ? "generateFailed"
-          : "editing",
+    mode: serverMode(trip),
+    checkJob: () => set({ mode: "checkingJob" }),
+    receiveTrip: (latest) => {
+      const state = get();
+      if (
+        state.mode === "saving" ||
+        state.mode === "aiPending" ||
+        state.mode === "conflict" ||
+        latest.version < state.version
+      )
+        return;
+      const mode = serverMode(latest);
+      if (mode === "generating") {
+        set({ mode });
+        return;
+      }
+      //后台刷新不能替换草稿或提升其版本
+      if (isDirty(state) || state.preview) {
+        if (latest.version !== state.version) set({ mode: "conflict" });
+        else if (state.mode === "checkingJob" || state.mode === "generating")
+          set({ mode: state.preview ? "previewing" : "editing" });
+        return;
+      }
+      if (latest.version !== state.version) get().reloadFromServer(latest);
+      else if (state.mode !== mode) set({ mode });
+    },
     selectDay: (selectedDayIndex) =>
       set({ selectedDayIndex, selectedItemId: null }),
     selectItem: (selectedItemId) => set({ selectedItemId }),
+    addItem: (dayId, item) => {
+      const { draft } = get();
+      const list = itemsIn(draft, dayId);
+      if (readOnly(get()) || !list || locate(draft, item.item_id)) return;
+      const fields = activitySchema(
+        trip.budget.currency,
+        !!item.place,
+      ).safeParse(item);
+      if (!fields.success) return;
+      const next = spliceItems(draft, { dayId, index: list.length }, 0, {
+        ...item,
+        ...fields.data,
+      });
+      if (next) set({ draft: next, selectedItemId: item.item_id });
+    },
     updateItem: (id, patch) => {
       const state = get();
-      if (readOnly(state) || !patch.title?.trim()) return;
-      const title = patch.title.trim();
+      const src = locate(state.draft, id);
+      if (readOnly(state) || !src) return;
+      const fields = activitySchema(
+        trip.budget.currency,
+        !!src.item.place,
+      ).safeParse({ ...src.item, ...patch });
+      if (!fields.success) return;
+      const draft = spliceItems(state.draft, src, 1, {
+        ...src.item,
+        ...fields.data,
+      });
       const itemErrors = { ...state.itemErrors };
       delete itemErrors[id];
+      if (draft) set({ draft, itemErrors });
+    },
+    moveItem: (id, target) => {
+      const state = get();
+      const src = locate(state.draft, id);
+      if (readOnly(state) || !src) return;
+      const rest = spliceItems(state.draft, src, 1);
+      const draft = rest && spliceItems(rest, target, 0, src.item);
+      if (!draft) return;
+      const day = draft.days.findIndex((d) => d.day_id === target.dayId);
       set({
-        itemErrors,
+        draft,
+        selectedItemId: id,
+        selectedDayIndex:
+          day < 0 || state.selectedDayIndex === null
+            ? state.selectedDayIndex
+            : day,
+      });
+    },
+    removeItem: (id) => {
+      const state = get();
+      const src = locate(state.draft, id);
+      if (readOnly(state) || !src) return;
+      const draft = spliceItems(state.draft, src, 1);
+      const itemErrors = { ...state.itemErrors };
+      delete itemErrors[id];
+      if (draft)
+        set({
+          draft,
+          itemErrors,
+          selectedItemId:
+            state.selectedItemId === id ? null : state.selectedItemId,
+        });
+    },
+    setHotel: (dayId, hotel, hotel_notes) => {
+      const { draft } = get();
+      if (readOnly(get()) || (hotel_notes?.length ?? 0) > 1000) return;
+      set({
         draft: {
-          ...state.draft,
-          days: state.draft.days.map((d) => ({
-            ...d,
-            items: d.items.map((item) =>
-              item.item_id === id ? { ...item, title } : item,
-            ),
-          })),
+          ...draft,
+          days: draft.days.map((day) =>
+            day.day_id === dayId ? { ...day, hotel, hotel_notes } : day,
+          ),
         },
       });
     },
     reloadFromServer: (latest) =>
       set({
-        baseline: { days: latest.days, unscheduled: latest.unscheduled },
-        draft: { days: latest.days, unscheduled: latest.unscheduled },
+        baseline: chronological({
+          days: latest.days,
+          unscheduled: latest.unscheduled,
+        }),
+        draft: chronological({
+          days: latest.days,
+          unscheduled: latest.unscheduled,
+        }),
         version: latest.version,
         preview: null,
-        mode: "editing",
+        mode: serverMode(latest),
         itemErrors: {},
         selectedDayIndex: 0,
         selectedItemId: null,
@@ -146,7 +264,9 @@ export function editor(trip: Trip) {
       })),
     chatSucceeded: (result) =>
       set((s) => {
-        const preview = result.proposed_itinerary ?? s.preview;
+        const preview = result.proposed_itinerary
+          ? chronological(result.proposed_itinerary)
+          : s.preview;
         return {
           mode: preview ? "previewing" : "editing",
           preview,
