@@ -1,0 +1,196 @@
+"use client";
+import { useState } from "react";
+import Button from "@/components/ui/Button";
+import Spinner from "@/components/ui/Spinner";
+import Toast from "@/components/ui/Toast";
+import Modal from "@/components/ui/Modal";
+import ItineraryMap from "../map/components/ItineraryMap";
+import AiChatPanel from "../ai-chat/components/AiChatPanel";
+import AiPreviewBar from "../ai-chat/components/AiPreviewBar";
+import TripHeader from "./components/TripHeader";
+import ItineraryPanel from "./components/ItineraryPanel";
+import { useTrip } from "./hooks/useTrip";
+import { useTripEditor } from "./hooks/useTripEditor";
+import type { Trip } from "@/lib/types/itinerary";
+export default function TripPage({ tripId }: { tripId: string }) {
+  const { trip, error, retry, start, active } = useTrip(tripId);
+  if (!trip)
+    return error ? (
+      <Button onClick={retry}>Reload trip</Button>
+    ) : (
+      <Spinner label="Loading itinerary…" />
+    );
+  const empty =
+    !trip.unscheduled.length && trip.days.every((d) => !d.items.length);
+  return (
+    <>
+      {error && (
+        <Toast>
+          {error.message}{" "}
+          <button className="underline" onClick={retry}>
+            Retry
+          </button>
+        </Toast>
+      )}
+      <Workspace
+        key={tripId + (empty ? (trip.generation?.status ?? "empty") : "ready")}
+        trip={trip}
+        empty={empty}
+        generating={active || start.isPending}
+        generate={() => start.mutate()}
+        failure={start.error?.message}
+      />
+    </>
+  );
+}
+function Workspace({
+  trip,
+  empty,
+  generating,
+  generate,
+  failure,
+}: {
+  trip: Trip;
+  empty: boolean;
+  generating: boolean;
+  generate: () => void;
+  failure?: string;
+}) {
+  const [tab, switchTo] = useState("Itinerary");
+  const [confirmReload, setConfirmReload] = useState(false);
+  const {
+    state,
+    shown,
+    dirty,
+    locked,
+    busy,
+    changes,
+    save,
+    chat,
+    reload,
+    leave,
+  } = useTripEditor(trip);
+  const { mode, preview, messages, selectedDayIndex, selectedItemId } = state;
+  const message = failure ?? save.error?.message ?? chat.error?.message;
+  const shared = {
+    days: shown.days,
+    selectedDayIndex,
+    selectedItemId,
+    changedItemIds: changes.changedItemIds,
+    onSelectItem: state.selectItem,
+  };
+  return (
+    <div className="flex min-h-screen flex-col lg:h-[calc(100dvh-var(--spacing-header))] lg:min-h-0">
+      <TripHeader
+        trip={trip}
+        readOnly={(locked && mode !== "generateFailed") || generating}
+        isDirty={dirty}
+        isSaving={mode === "saving"}
+        onSave={() => save.mutate()}
+        onLeave={leave}
+        empty={empty}
+      />
+      {message && (
+        <Toast>
+          {message}{" "}
+          {mode === "conflict" && (
+            <button
+              className="underline"
+              onClick={() => setConfirmReload(true)}
+            >
+              Reload
+            </button>
+          )}
+        </Toast>
+      )}
+      {confirmReload && (
+        <Modal
+          title="Discard unsaved edits?"
+          onClose={() => setConfirmReload(false)}
+        >
+          {reload.error && <Toast>{reload.error.message}</Toast>}
+          <p>Reloading replaces this draft with the saved trip.</p>
+          <div className="mt-4 flex justify-between">
+            <button onClick={() => setConfirmReload(false)}>Keep draft</button>
+            <Button
+              disabled={reload.isPending}
+              onClick={() =>
+                reload.mutate(undefined, {
+                  onSuccess: () => setConfirmReload(false),
+                })
+              }
+            >
+              Reload
+            </Button>
+          </div>
+        </Modal>
+      )}
+      {preview && (
+        <AiPreviewBar
+          reply={messages.at(-1)?.content ?? ""}
+          {...changes}
+          disabled={busy}
+          onApply={state.applyPreview}
+          onDiscard={state.discardPreview}
+        />
+      )}
+      <nav className="flex justify-center gap-5 border-b bg-card xl:hidden">
+        {["Itinerary", "Map", "AI chat"].map((t) => (
+          <button
+            key={t}
+            className="cursor-pointer border-b-2 border-transparent py-3 text-sm font-medium aria-pressed:border-brand"
+            aria-pressed={tab === t}
+            onClick={() => switchTo(t)}
+          >
+            {t}
+          </button>
+        ))}
+      </nav>
+      <div className="flex min-h-0 flex-1">
+        <section
+          className={
+            (tab === "Itinerary" ? "block " : "hidden ") +
+            "w-full overflow-y-auto border-r bg-card p-5 lg:block lg:w-panel"
+          }
+        >
+          <ItineraryPanel
+            {...shared}
+            empty={empty}
+            generation={trip.generation}
+            generating={generating}
+            onRetry={generate}
+            onSelectDay={state.selectDay}
+            onUpdateItem={state.updateItem}
+            itemErrors={state.itemErrors}
+            readOnly={locked}
+          />
+        </section>
+        <div
+          className={
+            (tab === "Map" ? "block " : "hidden ") +
+            (tab === "AI chat" ? "" : "lg:block ") +
+            "min-w-0 flex-1 xl:block"
+          }
+        >
+          <ItineraryMap {...shared} />
+        </div>
+        <div
+          className={
+            (tab === "AI chat" ? "block " : "hidden ") +
+            "w-full border-l lg:flex-1 xl:block xl:w-chat xl:flex-none"
+          }
+        >
+          <AiChatPanel
+            messages={messages}
+            onSend={(v) => chat.mutate(v)}
+            status={
+              chat.isPending ? "pending" : chat.isError ? "failed" : "idle"
+            }
+            disabled={busy || generating || mode === "conflict" || empty}
+            empty={empty}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
