@@ -14,7 +14,10 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.HashSet;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Objects;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.context.annotation.PropertySource;
@@ -121,14 +124,36 @@ final class OpenAiLlmClient implements LlmClient, AutoCloseable {
       if (!removed.isEmpty()) throw invalid();
       return;
     }
-    var remaining = new HashSet<>(original.findValuesAsText("item_id"));
-    for (var id : itinerary.findValues("item_id")) {
-      if (!id.isNull() && !remaining.remove(id.textValue())) throw invalid();
+    var remaining = new HashMap<String, String>();
+    for (var item : itineraryItems(original)) {
+      if (item.hasNonNull("item_id")) {
+        remaining.put(
+            item.get("item_id").textValue(), item.path("place").path("place_id").textValue());
+      }
     }
+    for (var item : itineraryItems(itinerary)) {
+      if (!item.hasNonNull("item_id")) continue;
+      String id = item.get("item_id").textValue();
+      if (id == null
+          || !remaining.containsKey(id)
+          || !Objects.equals(remaining.remove(id), item.path("place_id").textValue())
+          || item.hasNonNull("place_name")) throw invalid();
+    }
+    // A model declaration accounts for a missing ID but cannot verify the user's intent.
     for (var id : removed) {
-      if (!remaining.remove(id.textValue())) throw invalid();
+      if (!id.isTextual() || !remaining.containsKey(id.textValue())) throw invalid();
+      remaining.remove(id.textValue());
     }
     if (!remaining.isEmpty()) throw invalid();
+  }
+
+  private static List<JsonNode> itineraryItems(JsonNode itinerary) {
+    var items = new ArrayList<JsonNode>();
+    for (var day : itinerary.path("days")) {
+      day.path("items").forEach(items::add);
+    }
+    itinerary.path("unscheduled").forEach(items::add);
+    return items;
   }
 
   private static WorkflowException invalid() {

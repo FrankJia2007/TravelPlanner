@@ -10,7 +10,7 @@
   "chat": {
     "type": "object",
     "properties": {
-      "reply": { "type": "string" },
+      "reply": { "type": "string", "minLength": 1, "maxLength": 2000 },
       "itinerary": {
         "type": ["object", "null"],
         "properties": {

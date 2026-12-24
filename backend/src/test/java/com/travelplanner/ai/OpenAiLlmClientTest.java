@@ -5,6 +5,7 @@ import static com.travelplanner.ai.WorkflowJson.MAPPER;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpServer;
 import com.travelplanner.ai.Contracts.*;
@@ -20,6 +21,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.MapPropertySource;
@@ -110,6 +112,8 @@ class OpenAiLlmClientTest {
     assertFalse(request.path("instructions").asText().contains("UNTRUSTED-NOTE"));
     assertEquals(input, MAPPER.readTree(request.at("/input/0/content").asText()));
     assertTrue(request.at("/text/format/schema/properties/itinerary").isObject());
+    assertEquals(1, request.at("/text/format/schema/properties/reply/minLength").asInt());
+    assertEquals(2000, request.at("/text/format/schema/properties/reply/maxLength").asInt());
     assertTrue(request.at("/text/format/schema/$defs/items").isObject());
     assertTrue(request.path("instructions").asText().contains("unscheduled"));
     var generate = prompts.request(Task.GENERATE, input, "test");
@@ -155,10 +159,148 @@ class OpenAiLlmClientTest {
               return OpenAiLlmClient.decode(task, data, envelope(modelOutput.toString()));
             });
     var result = service.chat(input).itinerary();
+    var before = input.itinerary().days().getFirst().items();
+    assertEquals(1, result.days().getFirst().items().size());
+    assertEquals(before.getLast().itemId(), result.days().getFirst().items().getFirst().itemId());
+    assertEquals(1, result.days().getLast().items().size());
+    assertEquals(before.getFirst().itemId(), result.days().getLast().items().getFirst().itemId());
+    assertEquals(1, result.unscheduled().size());
     assertEquals(
         input.itinerary().unscheduled().getFirst().itemId(),
         result.unscheduled().getFirst().itemId());
     assertEquals("带相机", result.days().getLast().items().getFirst().notes());
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void reorderOrRescheduleRetainsAllItems(boolean reorder) throws Exception {
+    var input =
+        MAPPER.readValue(
+            """
+            {"itinerary":{"days":[{"items":[{"item_id":"I1","place":{"place_id":"P1"}},
+              {"item_id":"I2","place":{"place_id":"P2"}}]}],"unscheduled":[{"item_id":"I3"}]}}
+            """,
+            ObjectNode.class);
+    var edited =
+        MAPPER.readValue(
+            """
+            {"reply":"Updated","itinerary":{"days":[{"items":[
+              {"item_id":"I1","place_id":"P1"},{"item_id":"I2","place_id":"P2"}]}],
+              "unscheduled":[{"item_id":"I3","title":"Shopping"}]},"removed_item_ids":[]}
+            """,
+            ObjectNode.class);
+    var items = (ArrayNode) edited.at("/itinerary/days/0/items");
+    if (reorder) {
+      items.add(items.remove(0));
+    } else {
+      ((ObjectNode) items.get(0)).put("start_time", "13:00");
+    }
+    var response = envelope(edited.toString());
+    var output = MAPPER.readTree(OpenAiLlmClient.decode(Task.CHAT, input, response));
+    assertEquals(edited.path("itinerary"), output.path("itinerary"));
+    assertEquals("I3", output.at("/itinerary/unscheduled/0/item_id").asText());
+    assertFalse(output.has("removed_item_ids"));
+
+    ((ArrayNode) edited.at("/itinerary/unscheduled")).remove(0);
+    var failure =
+        assertThrows(
+            WorkflowException.class,
+            () -> OpenAiLlmClient.decode(Task.CHAT, input, envelope(edited.toString())));
+    assertEquals(AI_INVALID_OUTPUT, failure.code());
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        """
+        {"days":[{"items":[{"item_id":"I1","place_id":"P2"}]}],
+          "unscheduled":[{"item_id":"I2","place_id":"P1"},{"item_id":"I3","title":"Shopping"}]}
+        """,
+        """
+        {"days":[{"items":[{"item_id":"I1","title":"Park"}]}],
+          "unscheduled":[{"item_id":"I2","place_id":"P2"},{"item_id":"I3","title":"Shopping"}]}
+        """,
+        """
+        {"days":[{"items":[{"item_id":"I1","place_name":"Other park"}]}],
+          "unscheduled":[{"item_id":"I2","place_id":"P2"},{"item_id":"I3","title":"Shopping"}]}
+        """,
+        """
+        {"days":[{"items":[{"item_id":"I1","place_id":"P1"}]}],
+          "unscheduled":[{"item_id":"I2","place_id":"P2"},{"item_id":"I3","place_name":"Museum"}]}
+        """
+      })
+  void rejectsChangedPlaceOnRetainedItem(String itinerary) throws Exception {
+    var input =
+        MAPPER.readValue(
+            """
+            {"itinerary":{"days":[{"items":[{"item_id":"I1","place":{"place_id":"P1"}}]}],
+              "unscheduled":[{"item_id":"I2","place":{"place_id":"P2"}},{"item_id":"I3"}]}}
+            """,
+            ObjectNode.class);
+    var result = MAPPER.createObjectNode().put("reply", "Adjusted");
+    result.set("itinerary", MAPPER.readTree(itinerary));
+    result.putArray("removed_item_ids");
+    var failure =
+        assertThrows(
+            WorkflowException.class,
+            () -> OpenAiLlmClient.decode(Task.CHAT, input, envelope(result.toString())));
+    assertEquals(AI_INVALID_OUTPUT, failure.code());
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void addingOrReplacingLeavesNewItemIdUnassigned(boolean replace) throws Exception {
+    var input =
+        MAPPER.readValue(
+            """
+            {"itinerary":{"days":[{"items":[{"item_id":"I1","place":{"place_id":"P1"}}]}],
+              "unscheduled":[{"item_id":"I2","place":{"place_id":"P2"}}]}}
+            """,
+            ObjectNode.class);
+    var edited =
+        MAPPER.readValue(
+            """
+            {"reply":"Updated","itinerary":{"days":[{"items":[
+              {"item_id":"I1","place_id":"P1"},{"item_id":null,"place_name":"Museum"}]}],
+              "unscheduled":[{"item_id":"I2","place_id":"P2"}]},"removed_item_ids":[]}
+            """,
+            ObjectNode.class);
+    if (replace) {
+      ((ArrayNode) edited.at("/itinerary/days/0/items")).remove(0);
+      ((ArrayNode) edited.get("removed_item_ids")).add("I1");
+    }
+    var output =
+        MAPPER.readTree(OpenAiLlmClient.decode(Task.CHAT, input, envelope(edited.toString())));
+    var items = output.at("/itinerary/days/0/items");
+    assertEquals(replace ? 1 : 2, items.size());
+    assertTrue(items.get(items.size() - 1).path("item_id").isNull());
+    if (!replace) assertEquals("I1", items.get(0).path("item_id").asText());
+    assertEquals("I2", output.at("/itinerary/unscheduled/0/item_id").asText());
+    assertFalse(output.has("removed_item_ids"));
+  }
+
+  @ParameterizedTest
+  @CsvSource({"false,2000", "false,2001", "true,2000", "true,2001"})
+  void workflowEnforcesChatReplyLength(boolean editsItinerary, int length) throws Exception {
+    var input = MAPPER.readValue(getClass().getResource("/ai/chat.json"), ChatInput.class);
+    var reply = "a".repeat(length - 1) + "🚆";
+    var workflow =
+        new DefaultAiWorkflowService(
+            (task, data) -> {
+              var output = (ObjectNode) MAPPER.readTree(new FakeLlmClient().complete(task, data));
+              output.put("reply", reply);
+              if (!editsItinerary) output.putNull("itinerary");
+              return output.toString();
+            });
+
+    if (length == 2000) {
+      var result = workflow.chat(input);
+      assertEquals(reply, result.reply());
+      assertEquals(editsItinerary, result.itinerary() != null);
+    } else {
+      var failure = assertThrows(WorkflowException.class, () -> workflow.chat(input));
+      assertEquals(AI_INVALID_OUTPUT, failure.code());
+    }
   }
 
   @Test
