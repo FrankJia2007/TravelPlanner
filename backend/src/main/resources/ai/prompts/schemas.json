@@ -1,0 +1,77 @@
+{
+  "generate": {
+    "type": "object",
+    "properties": {
+      "days": { "$ref": "#/$defs/days" }
+    },
+    "required": ["days"],
+    "additionalProperties": false
+  },
+  "chat": {
+    "type": "object",
+    "properties": {
+      "reply": { "type": "string", "minLength": 1, "maxLength": 2000 },
+      "itinerary": {
+        "type": ["object", "null"],
+        "properties": {
+          "days": { "$ref": "#/$defs/days" },
+          "unscheduled": { "$ref": "#/$defs/items" }
+        },
+        "required": ["days", "unscheduled"],
+        "additionalProperties": false
+      },
+      "removed_item_ids": { "type": "array", "items": { "type": "string" } }
+    },
+    "required": ["reply", "itinerary", "removed_item_ids"],
+    "additionalProperties": false
+  },
+  "$defs": {
+    "days": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "day_index": { "type": "integer" },
+          "theme": { "type": ["string", "null"] },
+          "items": { "$ref": "#/$defs/items" }
+        },
+        "required": ["day_index", "theme", "items"],
+        "additionalProperties": false
+      }
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "item_id": { "type": ["string", "null"] },
+          "type": { "type": "string", "enum": ["attraction", "restaurant", "transport", "custom", "other"] },
+          "place_id": { "type": ["string", "null"] },
+          "place_name": { "type": ["string", "null"] },
+          "title": { "type": ["string", "null"] },
+          "start_time": { "type": ["string", "null"] },
+          "end_time": { "type": ["string", "null"] },
+          "est_cost": {
+            "type": ["object", "null"],
+            "properties": {
+              "amount": { "type": "number" },
+              "currency": { "type": "string" }
+            },
+            "required": ["amount", "currency"],
+            "additionalProperties": false
+          },
+          "transport_mode": {
+            "type": ["string", "null"],
+            "enum": ["WALK", "DRIVE", "TRANSIT", "BICYCLE", null]
+          },
+          "notes": { "type": ["string", "null"] }
+        },
+        "required": [
+          "item_id", "type", "place_id", "place_name", "title", "start_time",
+          "end_time", "est_cost", "transport_mode", "notes"
+        ],
+        "additionalProperties": false
+      }
+    }
+  }
+}
