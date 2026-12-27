@@ -1,4 +1,6 @@
 "use client";
+import ActivityDialog from "./components/ActivityDialog";
+import { customActivity, overlapWarnings } from "./activities";
 import { useEffect, useMemo, useState } from "react";
 import Button from "@/components/ui/Button";
 import Spinner from "@/components/ui/Spinner";
@@ -12,7 +14,6 @@ import ItineraryPanel from "./components/ItineraryPanel";
 import { useTrip } from "./hooks/useTrip";
 import { useTripEditor } from "./hooks/useTripEditor";
 import type { Trip } from "@/lib/types/itinerary";
-
 import {
   buildPins,
   buildGhosts,
@@ -20,7 +21,6 @@ import {
   cardId,
   type MapPin,
 } from "../map/model/markers";
-
 export default function TripPage({ tripId }: { tripId: string }) {
   const { trip, error, retry, start, active } = useTrip(tripId);
   if (!trip)
@@ -42,7 +42,7 @@ export default function TripPage({ tripId }: { tripId: string }) {
         </Toast>
       )}
       <Workspace
-        key={tripId + (empty ? (trip.generation?.status ?? "empty") : "ready")}
+        key={tripId}
         trip={trip}
         empty={empty}
         generating={active || start.isPending}
@@ -65,9 +65,9 @@ function Workspace({
   generate: () => void;
   failure?: string;
 }) {
+  const [addDay, setAddDay] = useState<string | null>(null);
   const [tab, switchTo] = useState("Itinerary");
   const [confirmReload, setConfirmReload] = useState(false);
-
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
 
   const [extraKey, setExtraKey] = useState<string | null>(null);
@@ -75,22 +75,22 @@ function Workspace({
   const [scrollTarget, setScrollTarget] = useState<{ key: string } | null>(
     null,
   );
-
   const {
     state,
     shown,
+    timePending,
+    setTimePending,
     dirty,
     locked,
     busy,
     changes,
     save,
+    checkJob,
     chat,
     reload,
     leave,
   } = useTripEditor(trip);
   const { mode, preview, messages, selectedDayIndex, selectedItemId } = state;
-  const message = failure ?? save.error?.message ?? chat.error?.message;
-
   const pins = useMemo(
     () => buildPins(shown.days, selectedDayIndex, changes.diffById),
     [shown.days, selectedDayIndex, changes.diffById],
@@ -112,7 +112,6 @@ function Workspace({
   );
 
   const selectedKey = selectedItemId ? itemKey(selectedItemId) : extraKey;
-
   useEffect(() => {
     if (!scrollTarget) return;
 
@@ -129,51 +128,104 @@ function Workspace({
 
     return () => cancelAnimationFrame(frame);
   }, [scrollTarget, tab, selectedDayIndex]);
-
-  function selectItem(id: string) {
-    setExtraKey(null);
-    setScrollTarget(null);
-
-    state.selectItem(id);
+  const message =
+    mode === "conflict"
+      ? "The saved trip has changed. Your draft is still here."
+      : mode === "checkingJob"
+        ? (checkJob.error?.message ?? "Checking AI job status…")
+        : (failure ??
+          (save.error &&
+          "code" in save.error &&
+          save.error.code === "JOB_IN_PROGRESS"
+            ? undefined
+            : save.error?.message) ??
+          chat.error?.message);
+  const canGenerate = empty && !dirty && !preview && !busy;
+  const destinations = [
+    ...shown.days.map((day) => ({
+      dayId: day.day_id,
+      label: "Day " + day.day_index,
+      size: day.items.length,
+    })),
+    {
+      dayId: "unscheduled",
+      label: "Unscheduled",
+      size: shown.unscheduled.length,
+    },
+  ];
+  function canSwitch() {
+    return (
+      !timePending ||
+      window.confirm(
+        "Discard unapplied time changes? Cancel to go back and apply them.",
+      )
+    );
   }
-
-  function selectExtra(key: string) {
-    state.selectItem(null);
-
-    setScrollTarget(null);
-    setExtraKey(key);
-  }
-
-  function selectDay(index: number | null) {
-    setExtraKey(null);
-    setHoveredKey(null);
-    setScrollTarget(null);
-
-    state.selectDay(index);
-  }
-
-  function selectPin(pin: MapPin) {
-    if (selectedDayIndex !== null && selectedDayIndex !== pin.dayIndex) {
-      selectDay(pin.dayIndex);
-    }
-
-    if (pin.key.startsWith("item:")) {
-      selectItem(pin.key.slice("item:".length));
-    } else {
-      selectExtra(pin.key);
-    }
-
-    setScrollTarget({
-      key: pin.key,
-    });
-  }
-
   function clearMapInteraction() {
     setExtraKey(null);
     setHoveredKey(null);
     setScrollTarget(null);
   }
 
+  function selectItem(id: string) {
+    if (id === selectedItemId) return;
+
+    if (!canSwitch()) return;
+
+    clearMapInteraction();
+
+    state.selectItem(id);
+  }
+
+  function selectExtra(key: string) {
+    if (selectedKey === key) return;
+
+    if (!canSwitch()) return;
+
+    clearMapInteraction();
+
+    state.selectItem(null);
+    setExtraKey(key);
+  }
+
+  function selectDay(index: number | null) {
+    if (!canSwitch()) return;
+
+    clearMapInteraction();
+
+    state.selectDay(index);
+  }
+
+  function selectPin(pin: MapPin) {
+    const differentDay =
+      selectedDayIndex !== null && selectedDayIndex !== pin.dayIndex;
+
+    const differentSelection = selectedKey !== pin.key;
+
+    if ((differentDay || differentSelection) && !canSwitch()) {
+      return;
+    }
+
+    if (differentDay) {
+      state.selectDay(pin.dayIndex);
+      setHoveredKey(null);
+    }
+
+    if (differentDay || differentSelection) {
+      setExtraKey(null);
+
+      if (pin.key.startsWith("item:")) {
+        state.selectItem(pin.key.slice("item:".length));
+      } else {
+        state.selectItem(null);
+        setExtraKey(pin.key);
+      }
+    }
+
+    setScrollTarget({
+      key: pin.key,
+    });
+  }
   const shared = {
     days: shown.days,
 
@@ -198,16 +250,22 @@ function Workspace({
     <div className="flex min-h-screen flex-col lg:h-[calc(100dvh-var(--spacing-header))] lg:min-h-0">
       <TripHeader
         trip={trip}
-        readOnly={(locked && mode !== "generateFailed") || generating}
+        readOnly={locked || generating || timePending}
+        timePending={timePending}
         isDirty={dirty}
         isSaving={mode === "saving"}
         onSave={() => save.mutate()}
         onLeave={leave}
-        empty={empty}
+        empty={empty && !dirty}
       />
       {message && (
         <Toast>
           {message}{" "}
+          {mode === "checkingJob" && checkJob.isError && (
+            <button className="underline" onClick={() => checkJob.mutate()}>
+              Retry
+            </button>
+          )}
           {mode === "conflict" && (
             <button
               className="underline"
@@ -221,13 +279,20 @@ function Workspace({
       {confirmReload && (
         <Modal
           title="Discard unsaved edits?"
-          onClose={() => setConfirmReload(false)}
+          onClose={reload.isPending ? undefined : () => setConfirmReload(false)}
         >
           {reload.error && <Toast>{reload.error.message}</Toast>}
           <p>Reloading replaces this draft with the saved trip.</p>
           <div className="mt-4 flex justify-between">
-            <button onClick={() => setConfirmReload(false)}>Keep draft</button>
+            <button
+              disabled={reload.isPending}
+              className="disabled:opacity-40"
+              onClick={() => setConfirmReload(false)}
+            >
+              Keep draft
+            </button>
             <Button
+              aria-live="polite"
               disabled={reload.isPending}
               onClick={() =>
                 reload.mutate(undefined, {
@@ -238,7 +303,7 @@ function Workspace({
                 })
               }
             >
-              Reload
+              {reload.isPending ? "Reloading…" : "Reload"}
             </Button>
           </div>
         </Modal>
@@ -278,16 +343,46 @@ function Workspace({
             "w-full overflow-y-auto border-r bg-card p-5 lg:block lg:w-panel"
           }
         >
+          {addDay && !locked && !generating && (
+            <ActivityDialog
+              currency={trip.budget.currency}
+              onClose={() => setAddDay(null)}
+              onSubmit={(fields) => {
+                clearMapInteraction();
+
+                state.addItem(addDay, customActivity(fields));
+              }}
+            />
+          )}
           <ItineraryPanel
             {...shared}
-            empty={empty}
+            currency={trip.budget.currency}
+            warnings={overlapWarnings(shown.days)}
+            destinations={destinations}
+            unscheduled={shown.unscheduled}
+            onTimePending={setTimePending}
+            onAddItem={(day) => {
+              if (canSwitch()) setAddDay(day);
+            }}
+            onMoveItem={(id, target) => {
+              if (!canSwitch()) return;
+
+              clearMapInteraction();
+
+              state.moveItem(id, target);
+            }}
+            onRemoveItem={(id) => {
+              clearMapInteraction();
+              state.removeItem(id);
+            }}
+            empty={canGenerate || (empty && generating)}
             generation={trip.generation}
             generating={generating}
             onRetry={generate}
             onSelectDay={selectDay}
             onUpdateItem={state.updateItem}
             itemErrors={state.itemErrors}
-            readOnly={locked}
+            readOnly={locked || generating}
           />
         </section>
         <div
@@ -323,7 +418,9 @@ function Workspace({
               }
             }}
 
-            reloadDisabled={dirty || busy || generating || !!preview}
+            reloadDisabled={
+              dirty || busy || generating || !!preview || timePending
+            }
 
             onReloadMap={() => window.location.reload()}
           />
@@ -343,7 +440,9 @@ function Workspace({
             status={
               chat.isPending ? "pending" : chat.isError ? "failed" : "idle"
             }
-            disabled={busy || generating || mode === "conflict" || empty}
+            disabled={
+              timePending || busy || generating || mode === "conflict" || empty
+            }
             empty={empty}
           />
         </div>

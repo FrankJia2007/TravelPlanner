@@ -9,8 +9,8 @@ export default function DayCard({
   ...actions
 }: ItemActions & { day: Day }) {
   const key = hotelKey(day.day_id);
-  const hotel = day.hotel;
 
+  const hotel = day.hotel;
   const hasHotelPosition = !!getPosition(hotel);
 
   const hotelSelected = actions.selectedKey === key;
@@ -29,7 +29,6 @@ export default function DayCard({
         <article
           id={cardId(key)}
           className="mb-3 rounded-xl border p-4 data-[selected=true]:border-brand data-[hovered=true]:ring-2 data-[hovered=true]:ring-brand"
-
           data-selected={hotelSelected}
           data-hovered={actions.hoveredKey === key}
         >
@@ -68,10 +67,10 @@ export default function DayCard({
         </article>
       )}
 
-      {/* Ordinary itinerary items */}
-      <ItemList items={day.items} {...actions} />
+      {/* Ordinary activities */}
+      <ItemList items={day.items} dayId={day.day_id} {...actions} />
 
-      {/* Removed or moved items from AI preview */}
+      {/* AI preview ghost cards */}
       {actions.ghosts
         .filter((g) => g.dayId === day.day_id)
         .map((ghost) => (
@@ -125,6 +124,17 @@ export default function DayCard({
               )}
           </article>
         ))}
+
+      {/* Preserve the teammate's add-activity feature. */}
+      {!actions.readOnly && (
+        <button
+          className="w-full rounded-lg border border-dashed py-3 text-sm font-semibold text-primary hover:bg-muted"
+
+          onClick={() => actions.onAddItem(day.day_id)}
+        >
+          + Add activity
+        </button>
+      )}
     </>
   );
 }

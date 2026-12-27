@@ -1,0 +1,69 @@
+{
+  "trip": {
+    "city": "Tokyo",
+    "start_date": "2027-03-10",
+    "end_date": "2027-03-11",
+    "traveler_count": 2,
+    "budget": {
+      "amount": null,
+      "currency": "JPY"
+    }
+  },
+  "preferences": {
+    "pace": "relaxed"
+  },
+  "messages": [
+    {
+      "role": "user",
+      "content": "把第一项移到第二天"
+    }
+  ],
+  "itinerary": {
+    "days": [
+      {
+        "day_index": 1,
+        "theme": "Ueno",
+        "items": [
+          {
+            "item_id": "00000000-0000-4000-8000-000000000005",
+            "type": "attraction",
+            "place": {
+              "place_id": "00000000-0000-4000-8000-000000000008",
+              "name": "Ueno Park",
+              "lat": 35.7156,
+              "lng": 139.7745
+            },
+            "notes": "带相机",
+            "est_cost": {
+              "amount": 1200,
+              "currency": "JPY"
+            }
+          },
+          {
+            "item_id": "00000000-0000-4000-8000-000000000006",
+            "type": "custom",
+            "title": "Tea ceremony"
+          }
+        ],
+        "hotel": {
+          "name": "Shinjuku hotel",
+          "lat": 35.695,
+          "lng": 139.702
+        }
+      },
+      {
+        "day_index": 2,
+        "theme": null,
+        "items": [],
+        "hotel": null
+      }
+    ],
+    "unscheduled": [
+      {
+        "item_id": "00000000-0000-4000-8000-000000000009",
+        "type": "custom",
+        "title": "Shopping"
+      }
+    ]
+  }
+}

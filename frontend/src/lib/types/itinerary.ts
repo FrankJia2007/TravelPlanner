@@ -20,3 +20,12 @@ export type Field<T> = {
   onChange: (value: T) => void;
   error?: string;
 };
+export type MoveTarget = {
+  dayId: Day["day_id"] | "unscheduled";
+  index: number;
+};
+export type ActivityFields = Pick<
+  Item,
+  "title" | "start_time" | "end_time" | "est_cost" | "notes"
+>;
+export type ItemPatch = Partial<ActivityFields>;

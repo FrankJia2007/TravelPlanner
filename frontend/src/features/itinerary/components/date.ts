@@ -4,3 +4,9 @@ export const date = (value: string) =>
     day: "numeric",
     timeZone: "UTC",
   });
+
+export function formatTimeRange(start: string | null, end: string | null) {
+  if (!start && !end) return "Time flexible";
+  const range = `${start ?? ""} – ${end ?? ""}`.trim();
+  return start && end && end < start ? range + " (+1 day)" : range;
+}
