@@ -1,4 +1,6 @@
 "use client";
+import ActivityDialog from "./components/ActivityDialog";
+import { customActivity, overlapWarnings } from "./activities";
 import { useState } from "react";
 import Button from "@/components/ui/Button";
 import Spinner from "@/components/ui/Spinner";
@@ -33,7 +35,7 @@ export default function TripPage({ tripId }: { tripId: string }) {
         </Toast>
       )}
       <Workspace
-        key={tripId + (empty ? (trip.generation?.status ?? "empty") : "ready")}
+        key={tripId}
         trip={trip}
         empty={empty}
         generating={active || start.isPending}
@@ -56,43 +58,87 @@ function Workspace({
   generate: () => void;
   failure?: string;
 }) {
+  const [addDay, setAddDay] = useState<string | null>(null);
   const [tab, switchTo] = useState("Itinerary");
   const [confirmReload, setConfirmReload] = useState(false);
   const {
     state,
     shown,
+    timePending,
+    setTimePending,
     dirty,
     locked,
     busy,
     changes,
     save,
+    checkJob,
     chat,
     reload,
     leave,
   } = useTripEditor(trip);
   const { mode, preview, messages, selectedDayIndex, selectedItemId } = state;
-  const message = failure ?? save.error?.message ?? chat.error?.message;
+  const message =
+    mode === "conflict"
+      ? "The saved trip has changed. Your draft is still here."
+      : mode === "checkingJob"
+        ? (checkJob.error?.message ?? "Checking AI job status…")
+        : (failure ??
+          (save.error &&
+          "code" in save.error &&
+          save.error.code === "JOB_IN_PROGRESS"
+            ? undefined
+            : save.error?.message) ??
+          chat.error?.message);
+  const canGenerate = empty && !dirty && !preview && !busy;
+  const destinations = [
+    ...shown.days.map((day) => ({
+      dayId: day.day_id,
+      label: "Day " + day.day_index,
+      size: day.items.length,
+    })),
+    {
+      dayId: "unscheduled",
+      label: "Unscheduled",
+      size: shown.unscheduled.length,
+    },
+  ];
+  function canSwitch() {
+    return (
+      !timePending ||
+      window.confirm(
+        "Discard unapplied time changes? Cancel to go back and apply them.",
+      )
+    );
+  }
   const shared = {
     days: shown.days,
     selectedDayIndex,
     selectedItemId,
     changedItemIds: changes.changedItemIds,
-    onSelectItem: state.selectItem,
+    onSelectItem: (id: string) => {
+      if (id !== selectedItemId && canSwitch()) state.selectItem(id);
+    },
   };
   return (
     <div className="flex min-h-screen flex-col lg:h-[calc(100dvh-var(--spacing-header))] lg:min-h-0">
       <TripHeader
         trip={trip}
-        readOnly={(locked && mode !== "generateFailed") || generating}
+        readOnly={locked || generating || timePending}
+        timePending={timePending}
         isDirty={dirty}
         isSaving={mode === "saving"}
         onSave={() => save.mutate()}
         onLeave={leave}
-        empty={empty}
+        empty={empty && !dirty}
       />
       {message && (
         <Toast>
           {message}{" "}
+          {mode === "checkingJob" && checkJob.isError && (
+            <button className="underline" onClick={() => checkJob.mutate()}>
+              Retry
+            </button>
+          )}
           {mode === "conflict" && (
             <button
               className="underline"
@@ -106,13 +152,20 @@ function Workspace({
       {confirmReload && (
         <Modal
           title="Discard unsaved edits?"
-          onClose={() => setConfirmReload(false)}
+          onClose={reload.isPending ? undefined : () => setConfirmReload(false)}
         >
           {reload.error && <Toast>{reload.error.message}</Toast>}
           <p>Reloading replaces this draft with the saved trip.</p>
           <div className="mt-4 flex justify-between">
-            <button onClick={() => setConfirmReload(false)}>Keep draft</button>
+            <button
+              disabled={reload.isPending}
+              className="disabled:opacity-40"
+              onClick={() => setConfirmReload(false)}
+            >
+              Keep draft
+            </button>
             <Button
+              aria-live="polite"
               disabled={reload.isPending}
               onClick={() =>
                 reload.mutate(undefined, {
@@ -120,7 +173,7 @@ function Workspace({
                 })
               }
             >
-              Reload
+              {reload.isPending ? "Reloading…" : "Reload"}
             </Button>
           </div>
         </Modal>
@@ -153,16 +206,39 @@ function Workspace({
             "w-full overflow-y-auto border-r bg-card p-5 lg:block lg:w-panel"
           }
         >
+          {addDay && !locked && !generating && (
+            <ActivityDialog
+              currency={trip.budget.currency}
+              onClose={() => setAddDay(null)}
+              onSubmit={(fields) =>
+                state.addItem(addDay, customActivity(fields))
+              }
+            />
+          )}
           <ItineraryPanel
             {...shared}
-            empty={empty}
+            currency={trip.budget.currency}
+            warnings={overlapWarnings(shown.days)}
+            destinations={destinations}
+            unscheduled={shown.unscheduled}
+            onTimePending={setTimePending}
+            onAddItem={(day) => {
+              if (canSwitch()) setAddDay(day);
+            }}
+            onMoveItem={(id, target) => {
+              if (canSwitch()) state.moveItem(id, target);
+            }}
+            onRemoveItem={state.removeItem}
+            empty={canGenerate || (empty && generating)}
             generation={trip.generation}
             generating={generating}
             onRetry={generate}
-            onSelectDay={state.selectDay}
+            onSelectDay={(day) => {
+              if (canSwitch()) state.selectDay(day);
+            }}
             onUpdateItem={state.updateItem}
             itemErrors={state.itemErrors}
-            readOnly={locked}
+            readOnly={locked || generating}
           />
         </section>
         <div
@@ -186,7 +262,9 @@ function Workspace({
             status={
               chat.isPending ? "pending" : chat.isError ? "failed" : "idle"
             }
-            disabled={busy || generating || mode === "conflict" || empty}
+            disabled={
+              timePending || busy || generating || mode === "conflict" || empty
+            }
             empty={empty}
           />
         </div>

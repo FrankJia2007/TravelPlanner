@@ -23,8 +23,10 @@ function errorsById(error: Error, data: Itinerary) {
   ) {
     for (const [key, value] of Object.entries(error.details)) {
       const match = /^days\[(\d+)\]\.items\[(\d+)\]/.exec(key);
-      const item =
-        match && data.days[Number(match[1])]?.items[Number(match[2])];
+      const unscheduled = /^unscheduled\[(\d+)\]/.exec(key);
+      const item = match
+        ? data.days[Number(match[1])]?.items[Number(match[2])]
+        : unscheduled && data.unscheduled[Number(unscheduled[1])];
       if (item) errors[item.item_id] = String(value);
     }
   }
@@ -33,6 +35,10 @@ function errorsById(error: Error, data: Itinerary) {
 export function useTripEditor(trip: Trip) {
   const [store] = useState(() => editor(trip));
   const state = useStore(store);
+  const [timePending, setTimePending] = useState(false);
+  useEffect(() => {
+    store.getState().receiveTrip(trip);
+  }, [store, trip]);
   const { draft, version, preview, mode } = state;
   const dirty = isDirty(state);
   const changes = useMemo(
@@ -41,6 +47,13 @@ export function useTripEditor(trip: Trip) {
   );
   const client = useQueryClient();
   const router = useRouter();
+  const checkJob = useMutation({
+    mutationFn: () => getTrip(trip.trip_id),
+    onSuccess: (latest) => {
+      client.setQueryData(["trip", trip.trip_id], latest);
+      store.getState().receiveTrip(latest);
+    },
+  });
   const save = useMutation({
     mutationFn: async () => {
       state.beginSave();
@@ -54,11 +67,17 @@ export function useTripEditor(trip: Trip) {
         version: r.version,
       });
     },
-    onError: (error) =>
+    onError: (error) => {
+      if (error instanceof ApiError && error.code === "JOB_IN_PROGRESS") {
+        state.checkJob();
+        checkJob.mutate();
+        return;
+      }
       state.saveFailed(
         error instanceof ApiError && error.code === "VERSION_CONFLICT",
         errorsById(error, draft),
-      ),
+      );
+    },
   });
   const reload = useMutation({
     mutationFn: () => getTrip(trip.trip_id),
@@ -92,30 +111,36 @@ export function useTripEditor(trip: Trip) {
   });
   const locked = readOnly(state);
   const busy =
-    mode === "generating" || mode === "saving" || mode === "aiPending";
+    mode === "checkingJob" ||
+    mode === "generating" ||
+    mode === "saving" ||
+    mode === "aiPending";
   useEffect(() => {
-    if (!dirty && !busy && !preview) return;
+    if (!dirty && !busy && !preview && !timePending) return;
     function warn(event: BeforeUnloadEvent) {
       event.preventDefault();
       event.returnValue = true;
     }
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty, busy, preview]);
+  }, [dirty, busy, preview, timePending]);
   function leave() {
-    if (locked && mode !== "generateFailed") return;
+    if (locked || timePending) return;
     if (dirty)
       save.mutate(undefined, { onSuccess: () => router.push("/trips/new") });
     else router.push("/trips/new");
   }
   return {
     state,
+    timePending,
+    setTimePending,
     shown: displayItinerary(state),
     changes,
     dirty,
     locked,
     busy,
     save,
+    checkJob,
     chat,
     reload,
     leave,

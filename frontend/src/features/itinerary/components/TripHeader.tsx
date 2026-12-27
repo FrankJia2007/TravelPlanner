@@ -6,6 +6,7 @@ export default function TripHeader({
   readOnly,
   isDirty,
   isSaving,
+  timePending,
   onSave,
   onLeave,
   empty,
@@ -14,6 +15,7 @@ export default function TripHeader({
   readOnly: boolean;
   isDirty: boolean;
   isSaving: boolean;
+  timePending: boolean;
   onSave: () => void;
   onLeave: () => void;
   empty: boolean;
@@ -47,7 +49,13 @@ export default function TripHeader({
         </button>
         {!empty && (
           <Button disabled={readOnly || !isDirty} onClick={onSave}>
-            {isSaving ? "Saving…" : isDirty ? "Save changes" : "✓ Saved"}
+            {timePending
+              ? "Unapplied time changes"
+              : isSaving
+                ? "Saving…"
+                : isDirty
+                  ? "Save changes"
+                  : "✓ Saved"}
           </Button>
         )}
       </div>
