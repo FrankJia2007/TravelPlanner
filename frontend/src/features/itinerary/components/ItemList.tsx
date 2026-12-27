@@ -4,6 +4,7 @@ export type Destination = { dayId: string; label: string; size: number };
 export type ItemActions = {
   warnings: ReadonlyMap<string, string[]>;
   currency: string;
+  onTimePending: (pending: boolean) => void;
   destinations: Destination[];
   onMoveItem: (itemId: string, target: MoveTarget) => void;
   onRemoveItem: (itemId: string) => void;
@@ -20,6 +21,7 @@ export default function ItemList({
   warnings,
   dayId,
   currency,
+  onTimePending,
   destinations,
   onMoveItem,
   onRemoveItem,
@@ -34,6 +36,7 @@ export default function ItemList({
     <ItineraryItemCard
       key={item.item_id}
       item={item}
+      onTimePending={onTimePending}
       currency={currency}
       dayId={dayId}
       warnings={warnings.get(item.item_id)}

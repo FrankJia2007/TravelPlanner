@@ -64,6 +64,8 @@ function Workspace({
   const {
     state,
     shown,
+    timePending,
+    setTimePending,
     dirty,
     locked,
     busy,
@@ -100,18 +102,29 @@ function Workspace({
       size: shown.unscheduled.length,
     },
   ];
+  function canSwitch() {
+    return (
+      !timePending ||
+      window.confirm(
+        "Discard unapplied time changes? Cancel to go back and apply them.",
+      )
+    );
+  }
   const shared = {
     days: shown.days,
     selectedDayIndex,
     selectedItemId,
     changedItemIds: changes.changedItemIds,
-    onSelectItem: state.selectItem,
+    onSelectItem: (id: string) => {
+      if (id !== selectedItemId && canSwitch()) state.selectItem(id);
+    },
   };
   return (
     <div className="flex min-h-screen flex-col lg:h-[calc(100dvh-var(--spacing-header))] lg:min-h-0">
       <TripHeader
         trip={trip}
-        readOnly={(locked && mode !== "generateFailed") || generating}
+        readOnly={locked || generating || timePending}
+        timePending={timePending}
         isDirty={dirty}
         isSaving={mode === "saving"}
         onSave={() => save.mutate()}
@@ -139,13 +152,20 @@ function Workspace({
       {confirmReload && (
         <Modal
           title="Discard unsaved edits?"
-          onClose={() => setConfirmReload(false)}
+          onClose={reload.isPending ? undefined : () => setConfirmReload(false)}
         >
           {reload.error && <Toast>{reload.error.message}</Toast>}
           <p>Reloading replaces this draft with the saved trip.</p>
           <div className="mt-4 flex justify-between">
-            <button onClick={() => setConfirmReload(false)}>Keep draft</button>
+            <button
+              disabled={reload.isPending}
+              className="disabled:opacity-40"
+              onClick={() => setConfirmReload(false)}
+            >
+              Keep draft
+            </button>
             <Button
+              aria-live="polite"
               disabled={reload.isPending}
               onClick={() =>
                 reload.mutate(undefined, {
@@ -153,7 +173,7 @@ function Workspace({
                 })
               }
             >
-              Reload
+              {reload.isPending ? "Reloading…" : "Reload"}
             </Button>
           </div>
         </Modal>
@@ -201,14 +221,21 @@ function Workspace({
             warnings={overlapWarnings(shown.days)}
             destinations={destinations}
             unscheduled={shown.unscheduled}
-            onAddItem={setAddDay}
-            onMoveItem={state.moveItem}
+            onTimePending={setTimePending}
+            onAddItem={(day) => {
+              if (canSwitch()) setAddDay(day);
+            }}
+            onMoveItem={(id, target) => {
+              if (canSwitch()) state.moveItem(id, target);
+            }}
             onRemoveItem={state.removeItem}
             empty={canGenerate || (empty && generating)}
             generation={trip.generation}
             generating={generating}
             onRetry={generate}
-            onSelectDay={state.selectDay}
+            onSelectDay={(day) => {
+              if (canSwitch()) state.selectDay(day);
+            }}
             onUpdateItem={state.updateItem}
             itemErrors={state.itemErrors}
             readOnly={locked || generating}
@@ -235,7 +262,9 @@ function Workspace({
             status={
               chat.isPending ? "pending" : chat.isError ? "failed" : "idle"
             }
-            disabled={busy || generating || mode === "conflict" || empty}
+            disabled={
+              timePending || busy || generating || mode === "conflict" || empty
+            }
             empty={empty}
           />
         </div>

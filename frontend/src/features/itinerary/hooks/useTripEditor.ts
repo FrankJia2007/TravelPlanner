@@ -35,6 +35,7 @@ function errorsById(error: Error, data: Itinerary) {
 export function useTripEditor(trip: Trip) {
   const [store] = useState(() => editor(trip));
   const state = useStore(store);
+  const [timePending, setTimePending] = useState(false);
   useEffect(() => {
     store.getState().receiveTrip(trip);
   }, [store, trip]);
@@ -115,22 +116,24 @@ export function useTripEditor(trip: Trip) {
     mode === "saving" ||
     mode === "aiPending";
   useEffect(() => {
-    if (!dirty && !busy && !preview) return;
+    if (!dirty && !busy && !preview && !timePending) return;
     function warn(event: BeforeUnloadEvent) {
       event.preventDefault();
       event.returnValue = true;
     }
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty, busy, preview]);
+  }, [dirty, busy, preview, timePending]);
   function leave() {
-    if (locked && mode !== "generateFailed") return;
+    if (locked || timePending) return;
     if (dirty)
       save.mutate(undefined, { onSuccess: () => router.push("/trips/new") });
     else router.push("/trips/new");
   }
   return {
     state,
+    timePending,
+    setTimePending,
     shown: displayItinerary(state),
     changes,
     dirty,

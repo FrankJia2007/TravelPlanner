@@ -2,7 +2,8 @@ import TimePicker24 from "./TimePicker24";
 import { Controller, useForm } from "react-hook-form";
 import Button from "@/components/ui/Button";
 import type { Item, ItemPatch, MoveTarget } from "@/lib/types/itinerary";
-import { useState } from "react";
+import { formatTimeRange } from "./date";
+import { useEffect, useState } from "react";
 import ActivityDialog from "./ActivityDialog";
 import type { Destination } from "./ItemList";
 import Select from "@/components/ui/Select";
@@ -22,6 +23,7 @@ export default function ItineraryItemCard({
   readOnly,
   onSelect,
   onEdit,
+  onTimePending,
 }: {
   item: Item;
   dayId: string;
@@ -37,6 +39,7 @@ export default function ItineraryItemCard({
   readOnly: boolean;
   onSelect: () => void;
   onEdit: (patch: ItemPatch) => void;
+  onTimePending: (pending: boolean) => void;
 }) {
   const [dialog, show] = useState<"edit" | "remove" | null>(null);
   const close = () => show(null);
@@ -55,11 +58,7 @@ export default function ItineraryItemCard({
         </span>
         <span className="min-w-0">
           <span className="font-mono text-xs text-muted-foreground">
-            {[item.start_time, item.end_time].filter(Boolean).join(" – ") ||
-              "Time flexible"}{" "}
-            {item.start_time && item.end_time && item.end_time < item.start_time
-              ? "(+1 day)"
-              : ""}
+            {formatTimeRange(item.start_time, item.end_time)}
           </span>
           <strong className="block break-words">
             {item.title ?? item.place?.name}
@@ -102,6 +101,7 @@ export default function ItineraryItemCard({
               key={JSON.stringify([item.start_time, item.end_time])}
               item={item}
               onEdit={onEdit}
+              onTimePending={onTimePending}
             />
           )}
           <div className="flex flex-wrap justify-between gap-2 border-t pt-3 font-medium">
@@ -164,18 +164,24 @@ export default function ItineraryItemCard({
 function TimeEditor({
   item,
   onEdit,
+  onTimePending,
 }: {
   item: Item;
   onEdit: (patch: ItemPatch) => void;
+  onTimePending: (pending: boolean) => void;
 }) {
   const {
     control,
     handleSubmit,
     setError,
-    formState: { errors },
+    formState: { errors, isDirty },
   } = useForm<{ start: string; end: string }>({
     defaultValues: { start: item.start_time ?? "", end: item.end_time ?? "" },
   });
+  useEffect(() => {
+    onTimePending(isDirty);
+    return () => onTimePending(false);
+  }, [isDirty, onTimePending]);
   return (
     <form
       className="grid grid-cols-2 gap-2 border-t pt-3"
@@ -216,7 +222,9 @@ function TimeEditor({
       )}
       <div className="col-span-2 flex items-center justify-between gap-2">
         <span className="text-xs text-muted-foreground">
-          Sorted by start time
+          {isDirty
+            ? "Apply time changes before saving."
+            : "Sorted by start time"}
         </span>
         <Button type="submit">Apply</Button>
       </div>

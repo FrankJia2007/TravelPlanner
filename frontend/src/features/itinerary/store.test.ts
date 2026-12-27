@@ -98,7 +98,7 @@ it.each([
   "aiPending",
   "previewing",
   "conflict",
-  "generateFailed",
+  "checkingJob",
 ] as const)("locks all edits in %s", (mode) => {
   const store = editor(trip);
   store.setState({ mode });
@@ -221,4 +221,36 @@ it("shares chronological order with AI previews without mutating the proposal", 
   expect(proposal.days[0].items[0]).toBe(first);
   get().applyPreview();
   expect(get().draft.days[0].items[0].item_id).toBe(second.item_id);
+});
+
+it("allows manual planning after a failed generation on load and after polling", () => {
+  const empty = {
+    ...trip,
+    days: trip.days.map((day) => ({ ...day, items: [] })),
+  };
+  const failed: Trip = {
+    ...empty,
+    generation: {
+      job_id: crypto.randomUUID(),
+      status: "failed",
+      error_code: "AI_FAILED",
+    },
+  };
+  const polling = editor({
+    ...empty,
+    generation: {
+      job_id: failed.generation!.job_id,
+      status: "running",
+      error_code: null,
+    },
+  });
+  expect(polling.getState().mode).toBe("generating");
+  polling.getState().receiveTrip(failed);
+  for (const store of [polling, editor(failed)]) {
+    expect(store.getState().mode).toBe("editing");
+    store.getState().addItem("a", first);
+    store.getState().receiveTrip(failed);
+    expect(store.getState().draft.days[0].items).toEqual([first]);
+    expect(isDirty(store.getState())).toBe(true);
+  }
 });

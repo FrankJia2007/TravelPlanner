@@ -25,7 +25,11 @@ export default function TimePicker24({
     setDigits(next);
     //单独保留输入中的数字，提交时统一为 HH:mm
     onChange(
-      next.every(Boolean) ? next.map((v) => v.padStart(2, "0")).join(":") : "",
+      next.every(Boolean)
+        ? next.map((v) => v.padStart(2, "0")).join(":")
+        : next.some(Boolean)
+          ? next.join(":")
+          : "",
     );
   }
 

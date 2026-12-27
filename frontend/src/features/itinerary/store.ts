@@ -19,7 +19,6 @@ import type {
 export type Mode =
   | "editing"
   | "generating"
-  | "generateFailed"
   | "saving"
   | "aiPending"
   | "previewing"
@@ -106,12 +105,6 @@ export function previewChanges(draft: Itinerary, preview: Itinerary | null) {
 function serverMode(trip: Trip): Mode {
   const status = trip.generation?.status;
   if (status === "running" || status === "pending") return "generating";
-  if (
-    status === "failed" &&
-    !trip.unscheduled.length &&
-    trip.days.every((day) => !day.items.length)
-  )
-    return "generateFailed";
   return "editing";
 }
 export function editor(trip: Trip) {
