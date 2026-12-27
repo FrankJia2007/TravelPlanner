@@ -6,6 +6,12 @@ import type {
   ChatMessage,
   ChatResult,
 } from "@/lib/types/itinerary";
+
+import { firstMappableDay } from "../map/model/markers";
+import { snapshot } from "./previewChanges";
+
+export { previewChanges } from "./previewChanges";
+
 export type Mode =
   | "editing"
   | "generating"
@@ -25,7 +31,7 @@ type State = {
   messages: ChatMessage[];
   itemErrors: Record<string, string>;
   selectDay: (day: number | null) => void;
-  selectItem: (id: string) => void;
+  selectItem: (id: string | null) => void;
   updateItem: (id: string, patch: Partial<Pick<Item, "title">>) => void;
   reloadFromServer: (trip: Trip) => void;
   beginSave: () => void;
@@ -40,48 +46,10 @@ type State = {
 export const displayItinerary = (s: State) => s.preview ?? s.draft;
 export const readOnly = (s: State) => s.mode !== "editing";
 // API responses can serialize the same fields in different orders.
-function snapshot(value: unknown) {
-  return JSON.stringify(value, (_, v: unknown) =>
-    v && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(
-          Object.entries(v).sort(([a], [b]) => a.localeCompare(b)),
-        )
-      : v,
-  );
-}
+
 export const isDirty = (s: State) =>
   s.baseline !== s.draft && snapshot(s.draft) !== snapshot(s.baseline);
-export function previewChanges(draft: Itinerary, preview: Itinerary | null) {
-  const index = (data: Itinerary) =>
-    new Map(
-      [...data.days.map((d) => d.items), data.unscheduled].flatMap(
-        (items, day) =>
-          items.map(
-            (item, i) => [item.item_id, snapshot([item, day, i])] as const,
-          ),
-      ),
-    );
-  const changedItemIds = new Set<string>();
-  let added = 0,
-    removed = 0,
-    changed = 0;
-  if (preview) {
-    const before = index(draft),
-      after = index(preview);
-    for (const [id, value] of after)
-      if (before.get(id) !== value) {
-        changedItemIds.add(id);
-        if (before.has(id)) changed++;
-        else added++;
-      }
-    for (const id of before.keys())
-      if (!after.has(id)) {
-        removed++;
-        changedItemIds.add(id);
-      }
-  }
-  return { added, removed, changed, changedItemIds };
-}
+
 export function editor(trip: Trip) {
   const baseline = { days: trip.days, unscheduled: trip.unscheduled };
   const status = trip.generation?.status;
@@ -90,7 +58,7 @@ export function editor(trip: Trip) {
     draft: baseline,
     version: trip.version,
     preview: null,
-    selectedDayIndex: 0,
+    selectedDayIndex: firstMappableDay(trip.days),
     selectedItemId: null,
     messages: [],
     itemErrors: {},
@@ -130,7 +98,7 @@ export function editor(trip: Trip) {
         preview: null,
         mode: "editing",
         itemErrors: {},
-        selectedDayIndex: 0,
+        selectedDayIndex: firstMappableDay(latest.days),
         selectedItemId: null,
         messages: [],
       }),
@@ -147,12 +115,18 @@ export function editor(trip: Trip) {
     chatSucceeded: (result) =>
       set((s) => {
         const preview = result.proposed_itinerary ?? s.preview;
+
         return {
           mode: preview ? "previewing" : "editing",
           preview,
+          selectedItemId: null,
+
           messages: [
             ...s.messages,
-            { role: "assistant", content: result.reply },
+            {
+              role: "assistant",
+              content: result.reply,
+            },
           ],
         };
       }),

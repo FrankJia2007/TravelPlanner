@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Button from "@/components/ui/Button";
 import Spinner from "@/components/ui/Spinner";
 import Toast from "@/components/ui/Toast";
@@ -12,6 +12,15 @@ import ItineraryPanel from "./components/ItineraryPanel";
 import { useTrip } from "./hooks/useTrip";
 import { useTripEditor } from "./hooks/useTripEditor";
 import type { Trip } from "@/lib/types/itinerary";
+
+import {
+  buildPins,
+  buildGhosts,
+  itemKey,
+  cardId,
+  type MapPin,
+} from "../map/model/markers";
+
 export default function TripPage({ tripId }: { tripId: string }) {
   const { trip, error, retry, start, active } = useTrip(tripId);
   if (!trip)
@@ -58,6 +67,15 @@ function Workspace({
 }) {
   const [tab, switchTo] = useState("Itinerary");
   const [confirmReload, setConfirmReload] = useState(false);
+
+  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
+
+  const [extraKey, setExtraKey] = useState<string | null>(null);
+
+  const [scrollTarget, setScrollTarget] = useState<{ key: string } | null>(
+    null,
+  );
+
   const {
     state,
     shown,
@@ -72,12 +90,109 @@ function Workspace({
   } = useTripEditor(trip);
   const { mode, preview, messages, selectedDayIndex, selectedItemId } = state;
   const message = failure ?? save.error?.message ?? chat.error?.message;
+
+  const pins = useMemo(
+    () => buildPins(shown.days, selectedDayIndex, changes.diffById),
+    [shown.days, selectedDayIndex, changes.diffById],
+  );
+
+  const ghosts = useMemo(
+    () => buildGhosts(changes.diffById),
+    [changes.diffById],
+  );
+
+  const markerLabels = useMemo(
+    () =>
+      new Map(
+        pins
+          .filter((p) => p.key.startsWith("item:"))
+          .map((p) => [p.key.slice("item:".length), p.label]),
+      ),
+    [pins],
+  );
+
+  const selectedKey = selectedItemId ? itemKey(selectedItemId) : extraKey;
+
+  useEffect(() => {
+    if (!scrollTarget) return;
+
+    const frame = requestAnimationFrame(() => {
+      const element = document.getElementById(cardId(scrollTarget.key));
+
+      if (element?.getClientRects().length) {
+        element.scrollIntoView({
+          block: "nearest",
+          behavior: "smooth",
+        });
+      }
+    });
+
+    return () => cancelAnimationFrame(frame);
+  }, [scrollTarget, tab, selectedDayIndex]);
+
+  function selectItem(id: string) {
+    setExtraKey(null);
+    setScrollTarget(null);
+
+    state.selectItem(id);
+  }
+
+  function selectExtra(key: string) {
+    state.selectItem(null);
+
+    setScrollTarget(null);
+    setExtraKey(key);
+  }
+
+  function selectDay(index: number | null) {
+    setExtraKey(null);
+    setHoveredKey(null);
+    setScrollTarget(null);
+
+    state.selectDay(index);
+  }
+
+  function selectPin(pin: MapPin) {
+    if (selectedDayIndex !== null && selectedDayIndex !== pin.dayIndex) {
+      selectDay(pin.dayIndex);
+    }
+
+    if (pin.key.startsWith("item:")) {
+      selectItem(pin.key.slice("item:".length));
+    } else {
+      selectExtra(pin.key);
+    }
+
+    setScrollTarget({
+      key: pin.key,
+    });
+  }
+
+  function clearMapInteraction() {
+    setExtraKey(null);
+    setHoveredKey(null);
+    setScrollTarget(null);
+  }
+
   const shared = {
     days: shown.days,
+
     selectedDayIndex,
     selectedItemId,
+    selectedKey,
+    hoveredKey,
+
     changedItemIds: changes.changedItemIds,
-    onSelectItem: state.selectItem,
+    diffById: changes.diffById,
+
+    markerLabels,
+    ghosts,
+
+    onSelectItem: selectItem,
+    onSelectExtra: selectExtra,
+    onHoverKey: setHoveredKey,
+
+    onViewMap: () => switchTo("Map"),
   };
   return (
     <div className="flex min-h-screen flex-col lg:h-[calc(100dvh-var(--spacing-header))] lg:min-h-0">
@@ -116,7 +231,10 @@ function Workspace({
               disabled={reload.isPending}
               onClick={() =>
                 reload.mutate(undefined, {
-                  onSuccess: () => setConfirmReload(false),
+                  onSuccess: () => {
+                    clearMapInteraction();
+                    setConfirmReload(false);
+                  },
                 })
               }
             >
@@ -130,8 +248,15 @@ function Workspace({
           reply={messages.at(-1)?.content ?? ""}
           {...changes}
           disabled={busy}
-          onApply={state.applyPreview}
-          onDiscard={state.discardPreview}
+          onApply={() => {
+            clearMapInteraction();
+            state.applyPreview();
+          }}
+
+          onDiscard={() => {
+            clearMapInteraction();
+            state.discardPreview();
+          }}
         />
       )}
       <nav className="flex justify-center gap-5 border-b bg-card xl:hidden">
@@ -159,7 +284,7 @@ function Workspace({
             generation={trip.generation}
             generating={generating}
             onRetry={generate}
-            onSelectDay={state.selectDay}
+            onSelectDay={selectDay}
             onUpdateItem={state.updateItem}
             itemErrors={state.itemErrors}
             readOnly={locked}
@@ -172,7 +297,36 @@ function Workspace({
             "min-w-0 flex-1 xl:block"
           }
         >
-          <ItineraryMap {...shared} />
+          <ItineraryMap
+            pins={pins}
+
+            cityCenter={{
+              lat: trip.city_lat,
+              lng: trip.city_lng,
+            }}
+
+            viewKey={trip.trip_id + ":" + (selectedDayIndex ?? "all")}
+
+            selectedKey={selectedKey}
+            hoveredKey={hoveredKey}
+
+            onSelectPin={selectPin}
+            onHoverKey={setHoveredKey}
+
+            onViewItinerary={() => {
+              switchTo("Itinerary");
+
+              if (selectedKey) {
+                setScrollTarget({
+                  key: selectedKey,
+                });
+              }
+            }}
+
+            reloadDisabled={dirty || busy || generating || !!preview}
+
+            onReloadMap={() => window.location.reload()}
+          />
         </div>
         <div
           className={
@@ -182,7 +336,10 @@ function Workspace({
         >
           <AiChatPanel
             messages={messages}
-            onSend={(v) => chat.mutate(v)}
+            onSend={(v) => {
+              clearMapInteraction();
+              chat.mutate(v);
+            }}
             status={
               chat.isPending ? "pending" : chat.isError ? "failed" : "idle"
             }
