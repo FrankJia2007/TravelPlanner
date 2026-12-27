@@ -1,0 +1,34 @@
+{
+  "trip": {
+    "city": "Tokyo",
+    "start_date": "2027-03-10",
+    "end_date": "2027-03-11",
+    "traveler_count": 2,
+    "budget": {
+      "amount": 60000,
+      "currency": "JPY"
+    }
+  },
+  "preferences": {
+    "must_visit": [
+      {
+        "place_id": "00000000-0000-4000-8000-000000000007",
+        "name": "Senso-ji",
+        "lat": 35.7148,
+        "lng": 139.7967
+      }
+    ],
+    "must_do": [
+      "try a tea ceremony"
+    ],
+    "styles": [
+      "culture",
+      "food"
+    ],
+    "pace": "relaxed",
+    "transport_modes": [
+      "WALK",
+      "TRANSIT"
+    ]
+  }
+}

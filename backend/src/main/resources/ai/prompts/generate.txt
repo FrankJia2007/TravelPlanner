@@ -1,0 +1,14 @@
+Generate a new itinerary from trip and preferences. Include exactly one day per calendar date
+from start_date through end_date inclusive. Start day_index at 1 and increment by 1. Give each
+day a meaningful theme of at most 100 characters. Return items in visit order.
+
+Place every must_visit first using its place_id, even if a pace target is infeasible. Group
+nearby stops by area, fit in must_do experiences and reflect the selected styles. Avoid duplicate
+visits. Include meal options where useful. Target 2-3 places per relaxed day, 4-5 for moderate,
+6 or more for packed, excluding restaurants. When preferences are missing, use a balanced plan.
+Respect the total trip budget when feasible. Leave room for breaks and transit.
+
+Examples of field choices (do not repeat these labels or values without matching input):
+A supplied museum P3 uses place_id P3, never a new place_name. A new restaurant uses only
+place_name as locator. A tea ceremony with no venue uses type custom and title Tea ceremony.
+Two visitors at 1500 JPY each count as a single est_cost of 3000 JPY.
