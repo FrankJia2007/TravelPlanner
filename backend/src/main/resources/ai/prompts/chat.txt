@@ -18,6 +18,13 @@ removed_item_ids. List only IDs the user explicitly asked to delete or replace. 
 only moves, reorders, reschedules or adds activities, retain every original activity and return
 removed_item_ids []. If unsure whether to delete something, ask first and return a null itinerary.
 
+Copy every retained item's notes exactly, including unscheduled items. Return note_edits []
+unless the latest user message explicitly asks to add, edit or clear a retained item's notes.
+For each such change, set the updated notes (null to clear), and include one note_edits
+entry with its item_id and request_quote copied verbatim from the latest user message,
+including the instruction to change the note. Never use earlier messages as permission.
+If the target is unclear, ask first without editing. Do not list new or removed activities.
+
 Examples of intent, using illustrative IDs only:
 - Move I2 to day 2: move it once, keep I1 and any unscheduled I3, removed_item_ids [].
 - Delete I2: return all other activities and removed_item_ids ["I2"].

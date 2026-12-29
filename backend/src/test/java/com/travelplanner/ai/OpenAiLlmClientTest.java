@@ -409,6 +409,75 @@ class OpenAiLlmClientTest {
     return "http://127.0.0.1:" + server.getAddress().getPort() + "/responses";
   }
 
+  @Test
+  void rejectsMoveThatDropsOriginalNotes() throws Exception {
+    var input = MAPPER.readValue(getClass().getResource("/ai/chat.json"), ChatInput.class);
+    var service =
+        new DefaultAiWorkflowService(
+            (task, data) -> {
+              var result =
+                  MAPPER.readValue(
+                      new FakeLlmClient().complete(task, data.deepCopy()), ObjectNode.class);
+              ((ObjectNode) result.at("/itinerary/days/1/items/0")).remove("notes");
+              result.putArray("removed_item_ids");
+              result.putArray("note_edits");
+              return OpenAiLlmClient.decode(task, data, envelope(result.toString()));
+            });
+    var failure = assertThrows(WorkflowException.class, () -> service.chat(input));
+    assertEquals(AI_INVALID_OUTPUT, failure.code());
+    assertEquals("带相机", input.itinerary().days().getFirst().items().getFirst().notes());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"missing", "cleared", "rewritten", "oldRequest", "wrongItem"})
+  void rejectsUnrequestedNoteChanges(String scenario) throws Exception {
+    var input = original();
+    ((ObjectNode) input.at("/itinerary/unscheduled/0")).put("notes", "带相机");
+    var messages = input.putArray("messages");
+    messages.addObject().put("role", "user").put("content", "修改备注");
+    messages.addObject().put("role", "user").put("content", "把第一项移到第二天");
+    var result = original().put("reply", "已移动");
+    result.putArray("removed_item_ids");
+    var edits = result.putArray("note_edits");
+    var item = (ObjectNode) result.at("/itinerary/unscheduled/0");
+    switch (scenario) {
+      case "missing" -> item.remove("notes");
+      case "cleared" -> item.putNull("notes");
+      case "rewritten" -> item.put("notes", "带雨伞");
+      case "oldRequest" -> {
+        item.put("notes", "带雨伞");
+        edits.addObject().put("item_id", "I1").put("request_quote", "修改备注");
+      }
+      case "wrongItem" -> {
+        item.putNull("notes");
+        edits.addObject().put("item_id", "I2").put("request_quote", "把第一项移到第二天");
+      }
+    }
+    var failure =
+        assertThrows(
+            WorkflowException.class,
+            () -> OpenAiLlmClient.decode(Task.CHAT, input, envelope(result.toString())));
+    assertEquals(AI_INVALID_OUTPUT, failure.code());
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void acceptsExplicitNoteChangesAndHidesMetadata(boolean clear) throws Exception {
+    var input = original();
+    ((ObjectNode) input.at("/itinerary/unscheduled/0")).put("notes", "带相机");
+    String request = clear ? "清空第一项备注" : "把第一项备注改成带雨伞";
+    input.putArray("messages").addObject().put("role", "user").put("content", request);
+    var result = original().put("reply", "已修改");
+    result.putArray("removed_item_ids");
+    result.putArray("note_edits").addObject().put("item_id", "I1").put("request_quote", request);
+    String expected = clear ? null : "带雨伞";
+    ((ObjectNode) result.at("/itinerary/unscheduled/0")).put("notes", expected);
+    var output =
+        MAPPER.readTree(OpenAiLlmClient.decode(Task.CHAT, input, envelope(result.toString())));
+    assertFalse(output.has("note_edits"));
+    assertEquals(expected, output.at("/itinerary/unscheduled/0/notes").textValue());
+  }
+
   private static ObjectNode original() throws IOException {
     return MAPPER.readValue(
         """
