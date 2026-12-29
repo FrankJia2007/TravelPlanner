@@ -1,5 +1,6 @@
-package com.travelplanner.trip;
+package com.travelplanner.trip.repository;
 
+import com.travelplanner.trip.model.NewTrip;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;

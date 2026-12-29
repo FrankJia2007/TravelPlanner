@@ -1,4 +1,4 @@
-package com.travelplanner.trip;
+package com.travelplanner.trip.model;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.JsonParser;
@@ -31,7 +31,7 @@ public record CreateTripRequest(
       String pace,
       List<String> transport_modes) {
 
-    static Preferences copyOf(Preferences preferences) {
+    public static Preferences copyOf(Preferences preferences) {
       if (preferences == null) {
         return new Preferences(null, null, null, null, null);
       }

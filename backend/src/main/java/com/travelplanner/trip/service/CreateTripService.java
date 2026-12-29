@@ -1,8 +1,9 @@
-package com.travelplanner.trip;
+package com.travelplanner.trip.service;
 
-import java.time.DateTimeException;
+import com.travelplanner.trip.model.CreateTripRequest;
+import com.travelplanner.trip.model.NewTrip;
+import com.travelplanner.trip.model.TripCity;
 import java.time.LocalDate;
-import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Currency;
@@ -35,7 +36,7 @@ public final class CreateTripService {
     Objects.requireNonNull(ownerId, "A signed-in owner is required");
     validate(request);
 
-    City city =
+    TripCity city =
         cityLookup
             .findCity(request.city_place_id())
             .orElseThrow(
@@ -66,7 +67,7 @@ public final class CreateTripService {
     return trip;
   }
 
-  private static void validate(CreateTripRequest request) {
+  static void validate(CreateTripRequest request) {
     if (request == null) {
       throw new ValidationException(Map.of("body", "A request body is required."));
     }
@@ -171,32 +172,13 @@ public final class CreateTripService {
   @FunctionalInterface
   public interface CityLookup {
     /** Empty means the ID does not identify a city. Provider failures are reported separately. */
-    Optional<City> findCity(String cityPlaceId);
+    Optional<TripCity> findCity(String cityPlaceId);
   }
 
   @FunctionalInterface
   public interface TripWriter {
     /** Save the trip and its days together in one transaction. */
     void save(NewTrip trip);
-  }
-
-  public record City(String name, String timezone, double latitude, double longitude) {
-    public City {
-      if (name == null || name.isBlank()) {
-        throw new IllegalArgumentException("City name is required.");
-      }
-      if (timezone == null || !ZoneId.getAvailableZoneIds().contains(timezone)) {
-        throw new DateTimeException("A city timezone from the IANA database is required.");
-      }
-      if (!Double.isFinite(latitude)
-          || latitude < -90
-          || latitude > 90
-          || !Double.isFinite(longitude)
-          || longitude < -180
-          || longitude > 180) {
-        throw new IllegalArgumentException("City coordinates are out of range.");
-      }
-    }
   }
 
   public static final class ValidationException extends IllegalArgumentException {

@@ -1,4 +1,4 @@
-package com.travelplanner.trip;
+package com.travelplanner.trip.model;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -27,7 +27,7 @@ public record CreateTripResponse(
     List<Day> days,
     List<JsonNode> unscheduled) {
 
-  static CreateTripResponse from(NewTrip trip) {
+  public static CreateTripResponse from(NewTrip trip) {
     return new CreateTripResponse(
         trip.id(),
         trip.title(),

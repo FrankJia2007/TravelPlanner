@@ -1,5 +1,8 @@
-package com.travelplanner.trip;
+package com.travelplanner.trip.controller;
 
+import com.travelplanner.trip.model.CreateTripRequest;
+import com.travelplanner.trip.model.CreateTripResponse;
+import com.travelplanner.trip.service.CreateTripService;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -11,10 +14,10 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping("/api/v1/trips")
-public class TripController {
+public class TripCreationController {
   private final CreateTripService createTripService;
 
-  public TripController(CreateTripService createTripService) {
+  public TripCreationController(CreateTripService createTripService) {
     this.createTripService = createTripService;
   }
 
@@ -23,13 +26,7 @@ public class TripController {
   public CreateTripResponse create(
       @AuthenticationPrincipal UUID userId, @RequestBody CreateTripRequest request) {
     // TODO(auth): Confirm that Group 1 exposes the users.id UUID as the session principal.
-    if (userId == null) {
-      throw new SignInRequired();
-    }
-    return CreateTripResponse.from(createTripService.create(userId, request));
-  }
-
-  static final class SignInRequired extends RuntimeException {
-    private static final long serialVersionUID = 1L;
+    return CreateTripResponse.from(
+        createTripService.create(TripRequestUser.requireUser(userId), request));
   }
 }

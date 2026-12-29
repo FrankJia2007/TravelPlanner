@@ -1,4 +1,4 @@
-package com.travelplanner.trip;
+package com.travelplanner.trip.model;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -10,7 +10,7 @@ public record NewTrip(
     UUID ownerId,
     String title,
     String cityPlaceId,
-    CreateTripService.City city,
+    TripCity city,
     LocalDate startDate,
     LocalDate endDate,
     int travelerCount,

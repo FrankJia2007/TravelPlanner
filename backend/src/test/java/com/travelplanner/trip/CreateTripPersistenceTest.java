@@ -4,6 +4,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.travelplanner.trip.model.CreateTripRequest;
+import com.travelplanner.trip.model.NewTrip;
+import com.travelplanner.trip.model.TripCity;
+import com.travelplanner.trip.repository.TripCreationRepository;
+import com.travelplanner.trip.repository.TripEntity;
+import com.travelplanner.trip.service.CreateTripService;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.Date;
@@ -54,10 +60,9 @@ class CreateTripPersistenceTest {
   private static final LocalDate START = LocalDate.of(2027, 3, 10);
   private static final CreateTripRequest.Budget BUDGET =
       new CreateTripRequest.Budget(new BigDecimal("1200.125"), "USD");
-  private static final CreateTripService.City CITY =
-      new CreateTripService.City("Tokyo", "Asia/Tokyo", 35.6762, 139.6503);
+  private static final TripCity CITY = new TripCity("Tokyo", "Asia/Tokyo", 35.6762, 139.6503);
 
-  @Autowired private TripJpaWriter writer;
+  @Autowired private TripCreationRepository writer;
   @Autowired private JdbcTemplate jdbc;
 
   @DynamicPropertySource
@@ -147,7 +152,7 @@ class CreateTripPersistenceTest {
   @Configuration(proxyBeanMethods = false)
   @AutoConfigurationPackage
   @EntityScan(basePackageClasses = TripEntity.class)
-  @Import(TripJpaWriter.class)
+  @Import(TripCreationRepository.class)
   static class Config {
     @Bean
     ObjectMapper objectMapper() {

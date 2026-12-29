@@ -11,6 +11,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import com.travelplanner.trip.client.GooglePlacesCityClient;
+import com.travelplanner.trip.controller.TripCreationController;
+import com.travelplanner.trip.controller.TripExceptionHandler;
+import com.travelplanner.trip.model.NewTrip;
+import com.travelplanner.trip.model.TripCity;
+import com.travelplanner.trip.service.CreateTripService;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
@@ -27,10 +33,9 @@ import org.springframework.security.web.method.annotation.AuthenticationPrincipa
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
-class CreateTripControllerTest {
+class TripCreationControllerTest {
   private static final UUID OWNER = UUID.fromString("10000000-0000-4000-8000-000000000001");
-  private static final CreateTripService.City TOKYO =
-      new CreateTripService.City("Tokyo", "Asia/Tokyo", 35.6762, 139.6503);
+  private static final TripCity TOKYO = new TripCity("Tokyo", "Asia/Tokyo", 35.6762, 139.6503);
   private static final String REQUEST =
       """
       {
@@ -122,7 +127,7 @@ class CreateTripControllerTest {
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.error.details.city_place_id").isString());
     mvc(id -> {
-          throw new GooglePlacesCityLookup.LookupFailed("Google timeout");
+          throw new GooglePlacesCityClient.LookupFailed("Google timeout");
         })
         .perform(post("/api/v1/trips").contentType(MediaType.APPLICATION_JSON).content(REQUEST))
         .andExpect(status().isBadGateway())
@@ -144,12 +149,12 @@ class CreateTripControllerTest {
         }
         """);
 
-    assertEquals(TOKYO, GooglePlacesCityLookup.parseCity(result).orElseThrow());
+    assertEquals(TOKYO, GooglePlacesCityClient.parseCity(result).orElseThrow());
     assertFalse(
-        GooglePlacesCityLookup.parseCity(MAPPER.readTree("{\"types\":[\"museum\"]}")).isPresent());
+        GooglePlacesCityClient.parseCity(MAPPER.readTree("{\"types\":[\"museum\"]}")).isPresent());
     assertThrows(
-        GooglePlacesCityLookup.LookupFailed.class,
-        () -> GooglePlacesCityLookup.parseCity(MAPPER.readTree("{\"types\":[\"locality\"]}")));
+        GooglePlacesCityClient.LookupFailed.class,
+        () -> GooglePlacesCityClient.parseCity(MAPPER.readTree("{\"types\":[\"locality\"]}")));
   }
 
   private static void signInForTest() {
@@ -161,8 +166,8 @@ class CreateTripControllerTest {
 
   private MockMvc mvc(CreateTripService.CityLookup lookup) {
     return MockMvcBuilders.standaloneSetup(
-            new TripController(new CreateTripService(lookup, written::set)))
-        .setControllerAdvice(new TripErrorHandler())
+            new TripCreationController(new CreateTripService(lookup, written::set)))
+        .setControllerAdvice(new TripExceptionHandler())
         .setMessageConverters(new MappingJackson2HttpMessageConverter(MAPPER))
         .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
         .build();

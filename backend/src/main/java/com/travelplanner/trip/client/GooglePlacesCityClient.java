@@ -1,7 +1,9 @@
-package com.travelplanner.trip;
+package com.travelplanner.trip.client;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.travelplanner.trip.model.TripCity;
+import com.travelplanner.trip.service.CreateTripService;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -17,7 +19,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.util.UriComponentsBuilder;
 
 @Component
-public class GooglePlacesCityLookup implements CreateTripService.CityLookup {
+public class GooglePlacesCityClient implements CreateTripService.CityLookup {
   private static final String FIELD_MASK = "displayName,location,timeZone,types";
   private static final Set<String> CITY_TYPES = Set.of("locality", "administrative_area_level_3");
   private static final Duration TIMEOUT = Duration.ofSeconds(8);
@@ -26,14 +28,14 @@ public class GooglePlacesCityLookup implements CreateTripService.CityLookup {
   private final ObjectMapper mapper;
   private final String apiKey;
 
-  public GooglePlacesCityLookup(
+  public GooglePlacesCityClient(
       ObjectMapper mapper, @Value("${GOOGLE_PLACES_API_KEY:}") String apiKey) {
     this.mapper = mapper;
     this.apiKey = apiKey;
   }
 
   @Override
-  public Optional<CreateTripService.City> findCity(String cityPlaceId) {
+  public Optional<TripCity> findCity(String cityPlaceId) {
     if (apiKey.isBlank()) {
       throw new LookupFailed("GOOGLE_PLACES_API_KEY is not configured.");
     }
@@ -67,7 +69,7 @@ public class GooglePlacesCityLookup implements CreateTripService.CityLookup {
     }
   }
 
-  static Optional<CreateTripService.City> parseCity(JsonNode place) {
+  public static Optional<TripCity> parseCity(JsonNode place) {
     if (place == null || !place.path("types").isArray()) {
       throw new LookupFailed("Place Details did not include place types.");
     }
@@ -94,7 +96,7 @@ public class GooglePlacesCityLookup implements CreateTripService.CityLookup {
     }
     try {
       return Optional.of(
-          new CreateTripService.City(
+          new TripCity(
               name.textValue(),
               timezone.textValue(),
               latitude.doubleValue(),
@@ -104,10 +106,10 @@ public class GooglePlacesCityLookup implements CreateTripService.CityLookup {
     }
   }
 
-  static final class LookupFailed extends RuntimeException {
+  public static final class LookupFailed extends RuntimeException {
     private static final long serialVersionUID = 1L;
 
-    LookupFailed(String message) {
+    public LookupFailed(String message) {
       super(message);
     }
 

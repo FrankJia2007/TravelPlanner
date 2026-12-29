@@ -1,18 +1,20 @@
-package com.travelplanner.trip;
+package com.travelplanner.trip.repository;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.travelplanner.trip.model.NewTrip;
+import com.travelplanner.trip.service.CreateTripService;
 import jakarta.persistence.EntityManager;
 import java.util.Map;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 @Repository
-public class TripJpaWriter implements CreateTripService.TripWriter {
+public class TripCreationRepository implements CreateTripService.TripWriter {
   private final EntityManager entityManager;
   private final ObjectMapper mapper;
 
-  public TripJpaWriter(EntityManager entityManager, ObjectMapper mapper) {
+  public TripCreationRepository(EntityManager entityManager, ObjectMapper mapper) {
     this.entityManager = entityManager;
     this.mapper = mapper;
   }
