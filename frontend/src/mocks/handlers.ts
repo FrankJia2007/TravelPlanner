@@ -1,5 +1,10 @@
 import { http, HttpResponse } from "msw";
 import type { Schema } from "@/lib/api/client";
+
+import { mockRoutes, extraStop } from "./mapFixtures";
+
+import { restore, UnknownMockPlace } from "./restoreItinerary";
+
 const root = "/api/v1";
 const token = "mock-token";
 const user: Schema["User"] = {
@@ -18,39 +23,9 @@ function store(trip: Schema["Trip"]) {
     JSON.stringify([...read().filter((t) => t.trip_id !== trip.trip_id), trip]),
   );
 }
-const routes = [
-  ["Sensō-ji Temple", "Nakamise Street", "Sumida Park", "Tokyo Skytree"],
-  ["Ueno Park", "Ameyoko Market", "Kanda Shrine", "Akihabara"],
-  [
-    "Kappabashi Street",
-    "Asakusa Culture Center",
-    "Sumida River Walk",
-    "Ryogoku Museum",
-  ],
-];
+
 const chats = new Map<string, Schema["AiJob"]>();
-function restore(
-  trip: Schema["Trip"],
-  input: Schema["ItineraryInput"],
-): Schema["Itinerary"] {
-  const item = (v: Schema["ItemInput"]): Schema["Item"] => ({
-    ...v,
-    place: null,
-    title: v.title ?? null,
-    notes: v.notes ?? null,
-    est_cost: v.est_cost ?? null,
-    start_time: v.start_time ?? null,
-    end_time: v.end_time ?? null,
-    transport_mode: v.transport_mode ?? null,
-  });
-  return {
-    days: trip.days.map((day) => ({
-      ...day,
-      items: input.days.find((d) => d.day_id === day.day_id)!.items.map(item),
-    })),
-    unscheduled: input.unscheduled.map(item),
-  };
-}
+
 export const handlers = [
   http.all(root + "/*", ({ request }) => {
     if (
@@ -133,7 +108,14 @@ export const handlers = [
       );
     if (["pending", "running"].includes(trip.generation?.status ?? ""))
       return error(409, "JOB_IN_PROGRESS", "Generation in progress");
-    Object.assign(trip, restore(trip, body));
+    try {
+      Object.assign(trip, restore(trip, body));
+    } catch (e) {
+      if (e instanceof UnknownMockPlace) {
+        return error(400, "VALIDATION_ERROR", e.message);
+      }
+      throw e;
+    }
     trip.version++;
     store(trip);
     return HttpResponse.json({
@@ -147,11 +129,51 @@ export const handlers = [
     if (!trip) return missing();
     const body = (await request.json()) as Schema["ChatRequest"];
     const prompt = body.messages.at(-1)?.content.toLowerCase() ?? "";
-    const proposal = restore(trip, body.itinerary);
+    let proposal: Schema["Itinerary"];
+
+    try {
+      proposal = restore(trip, body.itinerary);
+    } catch (e) {
+      if (e instanceof UnknownMockPlace) {
+        return error(400, "VALIDATION_ERROR", e.message);
+      }
+      throw e;
+    }
     const job_id = crypto.randomUUID();
     let reply = "Try “Start an hour later” or “Make each day lighter”.";
     let changed = false;
-    if (/later|推迟|晚一点/.test(prompt)) {
+    if (/add tokyo tower/.test(prompt)) {
+      const day = proposal.days[0];
+
+      if (day) {
+        day.items.push({
+          item_id: crypto.randomUUID(),
+          type: extraStop.type,
+          place: extraStop.place,
+          title: extraStop.title,
+          start_time: null,
+          end_time: null,
+          est_cost: null,
+          notes: null,
+          transport_mode: null,
+        });
+
+        changed = true;
+      }
+
+      reply = "Added Tokyo Tower to Day 1.";
+    } else if (/move first stop/.test(prompt)) {
+      const first = proposal.days[0];
+      const second = proposal.days[1];
+
+      if (first && second && first.items.length) {
+        const moved = first.items.shift()!;
+        second.items.unshift(moved);
+        changed = true;
+      }
+
+      reply = changed ? "Moved the first stop to Day 2." : "Need two days.";
+    } else if (/later|推迟|晚一点/.test(prompt)) {
       const later = (v: string | null) =>
         v
           ? String((Number(v.slice(0, 2)) + 1) % 24).padStart(2, "0") +
@@ -196,18 +218,21 @@ export const handlers = [
       job.status = "succeeded";
       trip.version++;
       trip.days.forEach((day, i) =>
-        routes[i % routes.length].forEach((title, j) =>
+        mockRoutes[i % mockRoutes.length].forEach((stop, j) =>
           day.items.push({
             item_id: crypto.randomUUID(),
-            type: "custom",
-            place: null,
-            title,
+            type: stop.type,
+            place: stop.place,
+            title: stop.title,
+
             start_time: ["09:00", "11:00", "13:30", "16:00"][j],
             end_time: ["10:30", "12:00", "15:00", "17:30"][j],
+
             est_cost: {
               currency: "USD",
               amount: [0, 18, 0, 25][j] * trip.traveler_count,
             },
+
             transport_mode: null,
             notes: null,
           }),
@@ -221,7 +246,14 @@ export const handlers = [
       trip_id: trip.trip_id,
       result:
         job.status === "succeeded"
-          ? { version: trip.version, unresolved_places: [] }
+          ? {
+              version: trip.version,
+              unresolved_places: trip.days.flatMap((day) =>
+                day.items
+                  .filter((item) => item.place?.resolved === false)
+                  .map((item) => item.place!.name),
+              ),
+            }
           : null,
     });
   }),
