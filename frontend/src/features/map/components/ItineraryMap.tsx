@@ -1,211 +1,410 @@
-import { useState } from "react";
-import type { Schema } from "@/lib/api/client";
-// Approximate positions for each stop in the three demo routes.
-const routes = [
-  [
-    [62, 23],
-    [62, 32],
-    [72, 40],
-    [85, 33],
-  ],
-  [
-    [26, 22],
-    [31, 35],
-    [23, 46],
-    [35, 52],
-  ],
-  [
-    [50, 26],
-    [60, 40],
-    [71, 32],
-    [68, 60],
-  ],
-];
+"use client";
+
+import { Component, useEffect, useRef, useState, type ReactNode } from "react";
+
+import {
+  APIProvider,
+  Map as GoogleMap,
+  AdvancedMarker,
+  APILoadingStatus,
+  useApiLoadingStatus,
+  useAdvancedMarkerRef,
+} from "@vis.gl/react-google-maps";
+
+import {
+  groupPins,
+  pinColors,
+  type MapPin,
+  type Position,
+} from "../model/markers";
+
+import MapViewport from "./MapViewport";
+
+// ============================================================
+// 1. Define shared map props
+// ============================================================
+
 export type ItineraryMapProps = {
-  days: Schema["Day"][];
-  selectedDayIndex: number | null;
-  selectedItemId: string | null;
-  changedItemIds: ReadonlySet<string>;
-  onSelectItem: (id: string) => void;
+  pins: MapPin[];
+  cityCenter: Position;
+  viewKey: string;
+
+  selectedKey: string | null;
+  hoveredKey: string | null;
+
+  onSelectPin: (pin: MapPin) => void;
+  onHoverKey: (key: string | null) => void;
+
+  onViewItinerary: () => void;
+
+  onReloadMap: () => void;
+  reloadDisabled: boolean;
 };
-export default function ItineraryMap({
-  days,
-  selectedDayIndex,
-  selectedItemId,
-  changedItemIds,
-  onSelectItem,
-}: ItineraryMapProps) {
-  const [scale, zoom] = useState(1);
-  const pins = days
-    .flatMap((day, index) =>
-      selectedDayIndex === null || selectedDayIndex === index
-        ? day.items.map((item, i) => ({
-            item,
-            i,
-            pos: routes[index % routes.length][i],
-          }))
-        : [],
-    )
-    .filter((p) => p.pos && p.item.place?.resolved !== false);
-  const current = pins.find((p) => p.item.item_id === selectedItemId);
-  const center = current?.pos ?? [50, 45];
+
+// ============================================================
+// 2. Map loading failure fallback
+// ============================================================
+
+function MapFailure({
+  message,
+  onReload,
+  disabled,
+}: {
+  message: string;
+  onReload: () => void;
+  disabled: boolean;
+}) {
   return (
-    <section
-      aria-label="Tokyo map"
-      className="relative h-full min-h-96 flex-1 overflow-hidden bg-secondary"
-    >
-      <div
-        className="absolute inset-0 transition-transform"
-        style={{
-          transform: "scale(" + scale + ")",
-          transformOrigin: center[0] + "% " + center[1] + "%",
-        }}
+    <div className="flex min-h-96 flex-col items-center justify-center gap-3 p-4 text-center">
+      <p role="alert">{message}</p>
+
+      <button
+        className="rounded-md border px-4 py-2 disabled:opacity-50"
+        disabled={disabled}
+        onClick={onReload}
       >
-        <svg
-          viewBox="0 0 500 650"
-          preserveAspectRatio="none"
-          aria-hidden
-          className="absolute size-full"
-        >
-          <defs>
-            <pattern
-              id="streets"
-              width="52"
-              height="68"
-              patternUnits="userSpaceOnUse"
-              patternTransform="rotate(-15)"
-            >
-              <rect width="52" height="68" fill="var(--secondary)" />
-              <path
-                d="M0 0V68H52V0H0M17 0V68M39 0V35M0 35H52M0 17H17M17 53H52"
-                fill="none"
-                stroke="var(--card)"
-                strokeWidth="2"
-              />
-            </pattern>
-            <pattern
-              id="blocks"
-              href="#streets"
-              patternTransform="rotate(13)"
-            />
-          </defs>
-          <rect width="500" height="650" fill="url(#streets)" />
-          <path
-            fill="url(#blocks)"
-            d="M0 0H240L159 337 326 650H0ZM350 0H500V650H420L320 370Z"
-          />
-          <g
-            fill="var(--success-soft)"
-            stroke="var(--success)"
-            strokeOpacity=".18"
-          >
-            <path d="M60 156L83 78 141 55 171 107 132 183Z M275 119L326 111 327 150 281 167Z M334 184L359 165 384 211 361 219Z M61 479L157 445 198 527 97 560Z M363 409L403 395 424 462 376 466Z" />
-          </g>
-          <g fill="none" stroke="var(--attraction)" opacity=".3">
-            <path
-              strokeWidth="25"
-              d="M501 -10Q482 118 385 186T303 343L340 503Q362 582 276 664"
-            />
-            <path
-              strokeWidth="8"
-              d="M-10 334Q123 308 161 349L312 386M345 517L510 486M364 213L510 173M409 204L510 634M227 660L285 581"
-            />
-          </g>
-          <g fill="none" stroke="var(--card)" strokeWidth="6">
-            {[
-              "M0 90L158 140 328 96 510 114",
-              "M0 214L140 235 351 184 520 233",
-              "M0 308L141 291 343 230 500 270",
-              "M37 0L166 320 204 660",
-              "M253 0L174 316 342 650",
-              "M0 441L319 365 510 332",
-              "M0 580L337 471 510 450",
-              "M308 0L286 109 277 194 317 312 242 443 202 650",
-              "M406 0L311 262 44 550",
-            ].map((d) => (
-              <path key={d} d={d} />
-            ))}
-          </g>
-          <path
-            d="M95 0L151 197 172 334 212 430 200 650"
-            fill="none"
-            stroke="var(--muted-foreground)"
-            strokeDasharray="5 2"
-            strokeWidth="3"
-            opacity=".5"
-          />
-          <polyline
-            points={pins
-              .map(({ pos }) => [pos[0] * 5, pos[1] * 6.5].join(","))
-              .join(" ")}
-            fill="none"
-            stroke="var(--primary)"
-            strokeWidth="3"
-            strokeDasharray="5 4"
-          />
-        </svg>
-        {[
-          "UENO",
-          "TAITO",
-          "ASAKUSA",
-          "SUMIDA",
-          "AKIHABARA",
-          "RYOGOKU",
-          "NIHONBASHI",
-          "TOKYO",
-        ].map((n, i) => (
-          <span
-            key={n}
-            className="absolute -translate-x-1/2 text-2xs font-semibold tracking-widest text-muted-foreground"
-            style={{
-              left: [21, 43, 61, 86, 26, 71, 47, 25][i] + "%",
-              top: [29, 14, 47, 24, 56, 67, 78, 89][i] + "%",
-            }}
-          >
-            {n}
-          </span>
-        ))}
-        {pins.map(({ item, i, pos }) => (
-          <button
-            key={item.item_id}
-            title={item.title ?? ""}
-            aria-label={item.title ?? ""}
-            aria-pressed={selectedItemId === item.item_id}
-            onClick={() => onSelectItem(item.item_id)}
-            style={{ left: pos[0] + "%", top: pos[1] + "%" }}
-            data-changed={changedItemIds.has(item.item_id)}
-            className="data-[changed=true]:ring-2 data-[changed=true]:ring-brand absolute size-8 -translate-1/2 cursor-pointer rounded-full border-2 border-card bg-primary font-bold text-card shadow-pop aria-pressed:z-10 aria-pressed:bg-brand aria-pressed:text-primary"
-          >
-            {i + 1}
-          </button>
-        ))}
+        Reload map
+      </button>
+
+      {disabled && (
+        <p className="text-sm">
+          Save or discard edits and finish the current job before reloading.
+        </p>
+      )}
+
+      <p className="text-sm text-muted-foreground">
+        You can still use the itinerary list.
+      </p>
+    </div>
+  );
+}
+
+// ============================================================
+// 3. React error boundary
+// ============================================================
+
+class MapErrorBoundary extends Component<
+  {
+    children: ReactNode;
+    fallback: ReactNode;
+  },
+  {
+    failed: boolean;
+  }
+> {
+  state = {
+    failed: false,
+  };
+
+  static getDerivedStateFromError() {
+    return {
+      failed: true,
+    };
+  }
+
+  render() {
+    return this.state.failed ? this.props.fallback : this.props.children;
+  }
+}
+
+// ============================================================
+// 4. Render an individual marker or marker group
+// ============================================================
+
+function MarkerGroup({
+  entries,
+  selectedKey,
+  hoveredKey,
+  onSelectPin,
+  onHoverKey,
+}: {
+  entries: MapPin[];
+  selectedKey: string | null;
+  hoveredKey: string | null;
+  onSelectPin: (pin: MapPin) => void;
+  onHoverKey: (key: string | null) => void;
+}) {
+  const selected = entries.find((p) => p.key === selectedKey);
+
+  const highlighted = entries.some((p) => p.key === hoveredKey);
+
+  // Prefer a current pin if a ghost shares its coordinates.
+  const pin =
+    selected ?? entries.find((p) => !p.key.startsWith("ghost:")) ?? entries[0];
+
+  const ghost = pin.key.startsWith("ghost:");
+
+  // AI diff colors have priority over ordinary category colors.
+  const color =
+    pin.diff === "removed"
+      ? "bg-diff-removed"
+      : pin.diff === "added"
+        ? "bg-diff-added"
+        : pin.diff === "changed"
+          ? "bg-diff-changed"
+          : pinColors[pin.kind];
+
+  const symbol =
+    pin.diff === "added" ? "+ " : pin.diff === "changed" && !ghost ? "~ " : "";
+
+  // Support keyboard focus in addition to mouse hover.
+  const [markerRef, marker] = useAdvancedMarkerRef();
+
+  useEffect(() => {
+    if (!marker) return;
+
+    const focus = () => onHoverKey(pin.key);
+    const blur = () => onHoverKey(null);
+
+    marker.addEventListener("focusin", focus);
+    marker.addEventListener("focusout", blur);
+
+    return () => {
+      marker.removeEventListener("focusin", focus);
+      marker.removeEventListener("focusout", blur);
+    };
+  }, [marker, onHoverKey, pin.key]);
+
+  return (
+    <AdvancedMarker
+      ref={markerRef}
+
+      position={pin.position}
+
+      title={entries
+        .map((p) => p.title + " (Day " + p.dayNumber + ")")
+        .join(", ")}
+
+      zIndex={selected ? 200 : highlighted ? 100 : ghost ? 1 : 10}
+
+      onClick={() => onSelectPin(pin)}
+
+      onMouseEnter={() => onHoverKey(pin.key)}
+
+      onMouseLeave={() => onHoverKey(null)}
+    >
+      <span
+        className={
+          "inline-flex min-h-8 items-center justify-center rounded-full border-2 border-card px-2 text-xs font-bold " +
+          (pin.diff ? "text-primary " : "text-card ") +
+          color +
+          (selected || highlighted ? " ring-2 ring-brand" : "") +
+          (ghost ? " opacity-80" : "")
+        }
+      >
+        {symbol}
+
+        {pin.kind === "hotel" ? "🛏" : pin.label}
+
+        {entries.length > 1 ? " +" + (entries.length - 1) : ""}
+      </span>
+    </AdvancedMarker>
+  );
+}
+
+// ============================================================
+// 5. Check Google Maps API loading status
+// ============================================================
+
+function MapContent(
+  props: ItineraryMapProps & {
+    visible: boolean;
+    mapId: string;
+  },
+) {
+  const status = useApiLoadingStatus();
+
+  if (
+    status === APILoadingStatus.FAILED ||
+    status === APILoadingStatus.AUTH_FAILURE
+  ) {
+    return (
+      <MapFailure
+        message="Google Maps could not load."
+        onReload={props.onReloadMap}
+        disabled={props.reloadDisabled}
+      />
+    );
+  }
+
+  if (status !== APILoadingStatus.LOADED) {
+    return (
+      <div role="status" className="grid min-h-96 place-items-center">
+        Loading map…
       </div>
-      <div className="absolute left-4 top-4 rounded-lg border bg-card px-3 py-2 text-xs font-semibold">
-        Tokyo · Schematic map
-      </div>
-      <div className="absolute right-4 top-4 grid divide-y rounded-md border bg-card text-xl">
-        {[1, -1].map((n) => (
-          <button
-            key={n}
-            aria-label={n === 1 ? "Zoom in" : "Zoom out"}
-            className="size-10 cursor-pointer disabled:text-muted-foreground"
-            disabled={scale + n * 0.25 < 1 || scale + n * 0.25 > 2}
-            onClick={() => zoom(scale + n * 0.25)}
-          >
-            {n === 1 ? "+" : "−"}
-          </button>
+    );
+  }
+
+  return <LoadedMap {...props} />;
+}
+
+// ============================================================
+// 6. Render the loaded map and selected marker details
+// ============================================================
+
+function LoadedMap({
+  pins,
+  cityCenter,
+  viewKey,
+  selectedKey,
+  hoveredKey,
+  onSelectPin,
+  onHoverKey,
+  onViewItinerary,
+  visible,
+  mapId,
+}: ItineraryMapProps & {
+  visible: boolean;
+  mapId: string;
+}) {
+  const groups = groupPins(pins);
+
+  const selectedGroup = groups.find((g) =>
+    g.entries.some((p) => p.key === selectedKey),
+  );
+
+  return (
+    <>
+      <GoogleMap
+        mapId={mapId}
+        defaultCenter={cityCenter}
+        defaultZoom={12}
+        className="absolute inset-0"
+        reuseMaps
+      >
+        <MapViewport
+          viewKey={viewKey}
+          visible={visible}
+          cityCenter={cityCenter}
+          pins={pins}
+          selectedKey={selectedKey}
+        />
+
+        {groups.map((group) => (
+          <MarkerGroup
+            key={group.key}
+            entries={group.entries}
+
+            selectedKey={selectedKey}
+            hoveredKey={hoveredKey}
+
+            onSelectPin={onSelectPin}
+            onHoverKey={onHoverKey}
+          />
         ))}
-      </div>
-      {current && (
-        <div className="absolute inset-x-4 bottom-5 rounded-xl border bg-card p-4 text-sm shadow-pop">
-          <strong>
-            {current.i + 1}. {current.item.title}
-          </strong>
-          <p className="text-muted-foreground">
-            {current.item.start_time} – {current.item.end_time}
-          </p>
+      </GoogleMap>
+
+      {pins.length === 0 && (
+        <div className="absolute left-4 top-4 rounded-md bg-card p-3 text-sm">
+          No mappable locations for this day.
         </div>
       )}
+
+      {selectedGroup && (
+        <div className="absolute inset-x-4 bottom-12 max-h-48 overflow-y-auto rounded-xl border bg-card p-3 text-sm shadow-pop">
+          {selectedGroup.entries.map((pin) => (
+            <button
+              key={pin.key}
+
+              onClick={() => onSelectPin(pin)}
+
+              onMouseEnter={() => onHoverKey(pin.key)}
+
+              onMouseLeave={() => onHoverKey(null)}
+
+              onFocus={() => onHoverKey(pin.key)}
+
+              onBlur={() => onHoverKey(null)}
+
+              aria-pressed={selectedKey === pin.key}
+
+              className="block w-full rounded-md p-2 text-left aria-pressed:bg-warning-soft"
+            >
+              <strong
+                className={pin.key.startsWith("ghost:") ? "line-through" : ""}
+              >
+                Day {pin.dayNumber} · {pin.label} · {pin.title}
+              </strong>
+
+              {pin.details && (
+                <span className="block text-muted-foreground">
+                  {pin.details}
+                </span>
+              )}
+            </button>
+          ))}
+
+          <button className="p-2 underline" onClick={onViewItinerary}>
+            View in itinerary
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
+// ============================================================
+// 7. Main ItineraryMap component
+// ============================================================
+
+export default function ItineraryMap(props: ItineraryMapProps) {
+  const host = useRef<HTMLElement>(null);
+
+  const [visible, setVisible] = useState(false);
+
+  const [started, setStarted] = useState(false);
+
+  // Do not initialize the map until its container is visible.
+  useEffect(() => {
+    const element = host.current;
+
+    if (!element) return;
+
+    const observer = new ResizeObserver(([entry]) => {
+      const hasSize =
+        entry.contentRect.width > 0 && entry.contentRect.height > 0;
+
+      setVisible(hasSize);
+
+      if (hasSize) {
+        setStarted(true);
+      }
+    });
+
+    observer.observe(element);
+
+    return () => observer.disconnect();
+  }, []);
+
+  const apiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY;
+
+  const mapId =
+    process.env.NEXT_PUBLIC_GOOGLE_MAP_ID ||
+    (process.env.NODE_ENV === "development" ? "DEMO_MAP_ID" : "");
+
+  const fallback = (
+    <MapFailure
+      message="Map unavailable. Check the API key, Map ID and network."
+      onReload={props.onReloadMap}
+      disabled={props.reloadDisabled}
+    />
+  );
+
+  return (
+    <section
+      ref={host}
+      aria-label="Itinerary map"
+      className="relative h-full min-h-96 flex-1 overflow-hidden bg-secondary"
+    >
+      {!apiKey || !mapId ? (
+        fallback
+      ) : started ? (
+        <MapErrorBoundary fallback={fallback}>
+          <APIProvider apiKey={apiKey}>
+            <MapContent {...props} visible={visible} mapId={mapId} />
+          </APIProvider>
+        </MapErrorBoundary>
+      ) : null}
     </section>
   );
 }
