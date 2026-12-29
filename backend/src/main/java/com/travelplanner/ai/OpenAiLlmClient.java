@@ -16,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import org.springframework.beans.factory.annotation.Value;
@@ -107,7 +108,7 @@ final class OpenAiLlmClient implements LlmClient, AutoCloseable {
       if (text == null) throw invalid();
       var result = MAPPER.readValue(text, ObjectNode.class);
       if (result == null) throw invalid();
-      if (task == Task.CHAT) checkEdits(input.path("itinerary"), result);
+      if (task == Task.CHAT) checkEdits(input, result);
       return result.toString();
     } catch (JsonProcessingException malformed) {
       // Do not propagate parser messages containing model output.
@@ -115,36 +116,64 @@ final class OpenAiLlmClient implements LlmClient, AutoCloseable {
     }
   }
 
-  // This deletion list is private to the model protocol. Group 2 only receives reply + itinerary.
-  private static void checkEdits(JsonNode original, ObjectNode result) {
+  // Edit metadata is private to the model protocol. Group 2 only receives reply + itinerary.
+  private static void checkEdits(JsonNode input, ObjectNode result) {
+    var original = input.path("itinerary");
+    var noteChanges = requestedNoteEdits(input.path("messages"), result.remove("note_edits"));
     var removed = result.remove("removed_item_ids");
     var itinerary = result.path("itinerary");
     if (removed == null || !removed.isArray() || itinerary.isMissingNode()) throw invalid();
     if (itinerary.isNull()) {
-      if (!removed.isEmpty()) throw invalid();
+      if (!removed.isEmpty() || !noteChanges.isEmpty()) throw invalid();
       return;
     }
-    var remaining = new HashMap<String, String>();
+    var remaining = new HashMap<String, JsonNode>();
     for (var item : itineraryItems(original)) {
       if (item.hasNonNull("item_id")) {
-        remaining.put(
-            item.get("item_id").textValue(), item.path("place").path("place_id").textValue());
+        remaining.put(item.get("item_id").textValue(), item);
       }
     }
     for (var item : itineraryItems(itinerary)) {
       if (!item.hasNonNull("item_id")) continue;
       String id = item.get("item_id").textValue();
+      var before = remaining.remove(id);
       if (id == null
-          || !remaining.containsKey(id)
-          || !Objects.equals(remaining.remove(id), item.path("place_id").textValue())
+          || before == null
+          || !Objects.equals(
+              before.path("place").path("place_id").textValue(), item.path("place_id").textValue())
           || item.hasNonNull("place_name")) throw invalid();
+      boolean changed =
+          !Objects.equals(before.path("notes").textValue(), item.path("notes").textValue());
+      if (changed != noteChanges.remove(id)
+          || (changed && !item.has("notes"))
+          || (item.hasNonNull("notes") && !item.get("notes").isTextual())) throw invalid();
     }
     // A model declaration accounts for a missing ID but cannot verify the user's intent.
     for (var id : removed) {
       if (!id.isTextual() || !remaining.containsKey(id.textValue())) throw invalid();
       remaining.remove(id.textValue());
     }
-    if (!remaining.isEmpty()) throw invalid();
+    if (!remaining.isEmpty() || !noteChanges.isEmpty()) throw invalid();
+  }
+
+  // The quote ties edits to this turn. Interpreting the request still relies on the model.
+  private static HashSet<String> requestedNoteEdits(JsonNode messages, JsonNode edits) {
+    var noteChanges = new HashSet<String>();
+    if (edits != null) {
+      if (!edits.isArray()) throw invalid();
+      var latest = messages.path(messages.size() - 1);
+      for (var edit : edits) {
+        String id = edit.path("item_id").textValue();
+        String quote = edit.path("request_quote").textValue();
+        if (id == null
+            || !noteChanges.add(id)
+            || quote == null
+            || quote.isBlank()
+            || !"user".equals(latest.path("role").textValue())
+            || !latest.path("content").asText("").contains(quote)) throw invalid();
+      }
+    }
+    return noteChanges;
   }
 
   private static List<JsonNode> itineraryItems(JsonNode itinerary) {
