@@ -1,0 +1,168 @@
+/*
+ * Travel Planner · Design Tokens（Tailwind CSS v4）
+ * 用法：在 app/layout.tsx 里 import "./globals.css"。脚手架生成的 globals.css 用这份替换。
+ * 风格延续 Flight Footprints：暖白纸面 + 海军蓝 + 琥珀点缀，卡片用 1px 描边而不是阴影。
+ * 颜色变量名对齐 shadcn/ui，components/ui 可以直接使用 shadcn 组件。
+ * 注释里的 hex 是 oklch 的 sRGB 近似值，给设计稿和文档用。
+ */
+@import "tailwindcss";
+
+:root {
+  /* ---------- 基础色 ---------- */
+  --background: oklch(98.7% 0.004 85); /* #fcfbf8 页面底色 */
+  --foreground: oklch(22% 0.035 262); /* #121a2b 正文与标题 */
+  --card: oklch(100% 0 0); /* #ffffff 卡片 */
+  --card-foreground: oklch(22% 0.035 262);
+  --popover: oklch(100% 0 0); /* 下拉、弹层 */
+  --popover-foreground: oklch(22% 0.035 262);
+  --primary: oklch(28% 0.06 262); /* #182846 主按钮、选中态 */
+  --primary-foreground: oklch(98.7% 0.004 85);
+  --secondary: oklch(95.5% 0.008 85); /* #f3f0ea 次按钮、标签底 */
+  --secondary-foreground: oklch(28% 0.06 262);
+  --muted: oklch(96% 0.007 85); /* #f4f1ed 导航选中、骨架屏 */
+  --muted-foreground: oklch(50% 0.025 262); /* #5c6472 辅助文字，对白底 6.0:1 */
+  --accent: oklch(95.5% 0.008 85); /* hover 底色 */
+  --accent-foreground: oklch(28% 0.06 262);
+  --border: oklch(91.5% 0.008 85); /* #e5e3dd 分割线 */
+  --input: oklch(91.5% 0.008 85); /* 输入框描边 */
+  --ring: oklch(62% 0.05 262); /* #7687a5 焦点环 */
+  --brand: oklch(77% 0.16 72); /* #f2a119 琥珀：强调、未保存提示 */
+  --brand-foreground: oklch(27% 0.06 60); /* #3b1e02 brand 上的文字 */
+
+  /* ---------- 状态色：solid / soft（底）/ ink（字） ---------- */
+  --destructive: oklch(57.7% 0.245 27.325); /* #e7000b 错误、删除 */
+  --destructive-soft: oklch(95.5% 0.025 27); /* #ffeae7 */
+  --destructive-ink: oklch(50% 0.2 27); /* #bb0916 */
+  --success: oklch(52% 0.13 150); /* #1d7d3e 成功 */
+  --success-soft: oklch(95.5% 0.04 150); /* #def8e2 */
+  --success-ink: oklch(40% 0.1 150); /* #115629 */
+  --warning: oklch(77% 0.16 72); /* #f2a119 警告 */
+  --warning-soft: oklch(96% 0.05 85); /* #fff0cc */
+  --warning-ink: oklch(45% 0.1 65); /* #7a4702 */
+
+  /* ---------- 地点类别色：列表圆点与地图标记共用 ----------
+     solid 上放白字都 ≥ 4.5:1；类别同时用图标区分，不只靠颜色。 */
+  --attraction: oklch(52% 0.15 255); /* #1f68bc 景点 */
+  --attraction-soft: oklch(95% 0.03 255); /* #e1f0ff */
+  --attraction-ink: oklch(40% 0.13 255); /* #02468b */
+  --restaurant: oklch(57% 0.15 45); /* #bc541a 餐厅 */
+  --restaurant-soft: oklch(95% 0.035 60); /* #ffead8 */
+  --restaurant-ink: oklch(43% 0.12 45); /* #833404 */
+  --transport: oklch(50% 0.03 262); /* #5a6475 交通 */
+  --transport-soft: oklch(95% 0.008 262); /* #ebeff4 */
+  --transport-ink: oklch(38% 0.03 262); /* #3a4353 */
+  --custom: oklch(50% 0.15 305); /* #7847a6 自定义 */
+  --custom-soft: oklch(95% 0.03 305); /* #f3eaff */
+  --custom-ink: oklch(40% 0.13 305); /* #58307f */
+  --hotel: oklch(52% 0.09 190); /* #007974 住宿（HotelSlot） */
+  --hotel-soft: oklch(95% 0.03 190); /* #d9f5f3 */
+  --hotel-ink: oklch(40% 0.07 190); /* #005350 */
+
+  --radius: 0.625rem; /* 10px，其余圆角由它推导 */
+}
+
+@theme inline {
+  /* ---------- 颜色 → bg-* / text-* / border-* / ring-* ---------- */
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-brand: var(--brand);
+  --color-brand-foreground: var(--brand-foreground);
+
+  --color-destructive: var(--destructive);
+  --color-destructive-soft: var(--destructive-soft);
+  --color-destructive-ink: var(--destructive-ink);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-success-ink: var(--success-ink);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-warning-ink: var(--warning-ink);
+
+  /* AI 预览差异：新增 / 修改 / 移除（AiPreviewBar、ItineraryItemCard、地图标记） */
+  --color-diff-added: var(--success);
+  --color-diff-added-soft: var(--success-soft);
+  --color-diff-added-ink: var(--success-ink);
+  --color-diff-changed: var(--warning);
+  --color-diff-changed-soft: var(--warning-soft);
+  --color-diff-changed-ink: var(--warning-ink);
+  --color-diff-removed: var(--destructive);
+  --color-diff-removed-soft: var(--destructive-soft);
+  --color-diff-removed-ink: var(--destructive-ink);
+
+  --color-attraction: var(--attraction);
+  --color-attraction-soft: var(--attraction-soft);
+  --color-attraction-ink: var(--attraction-ink);
+  --color-restaurant: var(--restaurant);
+  --color-restaurant-soft: var(--restaurant-soft);
+  --color-restaurant-ink: var(--restaurant-ink);
+  --color-transport: var(--transport);
+  --color-transport-soft: var(--transport-soft);
+  --color-transport-ink: var(--transport-ink);
+  --color-custom: var(--custom);
+  --color-custom-soft: var(--custom-soft);
+  --color-custom-ink: var(--custom-ink);
+  --color-hotel: var(--hotel);
+  --color-hotel-soft: var(--hotel-soft);
+  --color-hotel-ink: var(--hotel-ink);
+
+  /* ---------- 字体：layout.tsx 里用 next/font/google 加载 Geist 与 Geist Mono ---------- */
+  --font-sans:
+    var(--font-geist-sans), ui-sans-serif, system-ui, "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, "SF Mono", Menlo, monospace;
+
+  /* 字号沿用 Tailwind 默认阶梯，只补一个 11px（地图标记数字、小标签） */
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: 1rem;
+
+  /* ---------- 圆角 ---------- */
+  --radius-sm: calc(var(--radius) - 4px); /* 6px  标签、差异徽标 */
+  --radius-md: calc(var(--radius) - 2px); /* 8px  按钮、输入框 */
+  --radius-lg: var(--radius); /* 10px 导航项、菜单、行程项 */
+  --radius-xl: calc(var(--radius) + 4px); /* 14px 卡片、面板、地图 */
+
+  /* ---------- 间距：基准 4px（Tailwind 默认 --spacing: 0.25rem），下面是布局专用 ---------- */
+  --spacing-header: 3.5rem; /* 56px  顶栏 → h-header */
+  --spacing-panel: 28rem; /* 448px 行程列表栏 → w-panel */
+  --spacing-chat: 22.5rem; /* 360px AI 对话栏 → w-chat */
+
+  /* ---------- 阴影：只给浮层用，卡片用 ring-1 ring-foreground/10 ---------- */
+  --shadow-pop:
+    0 0 0 1px oklch(22% 0.035 262 / 0.08), 0 8px 24px -8px oklch(22% 0.035 262 / 0.18);
+
+  /* ---------- 断点：沿用 Tailwind 默认 ----------
+     sm 640 / md 768 / lg 1024 / xl 1280 / 2xl 1536
+     < lg  单列，列表 / 地图 / AI 用 Tab 切换
+     lg    列表 + 地图两栏，AI 对话为右侧抽屉
+     xl    列表 + 地图 + AI 三栏 */
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+  }
+  h1 {
+    @apply text-3xl font-semibold tracking-tight;
+  }
+  h2 {
+    @apply text-xl font-semibold tracking-tight;
+  }
+}

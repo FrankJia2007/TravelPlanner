@@ -5,6 +5,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.*;
 
 final class OutputValidator {
+  private static final int MAX_CHAT_REPLY_LENGTH = 2000; // ChatMessage.content in openapi.yaml
   private static final Set<String> TYPES =
       Set.of("attraction", "restaurant", "transport", "custom", "other");
   private static final Set<String> MODES = Set.of("WALK", "DRIVE", "TRANSIT", "BICYCLE");
@@ -14,7 +15,11 @@ final class OutputValidator {
     var seen = new HashSet<UUID>();
     var places = new HashSet<UUID>();
     if (result instanceof ChatOutput chat) {
-      require(chat.reply() != null && !chat.reply().isBlank(), "Missing reply");
+      String reply = chat.reply();
+      require(reply != null && !reply.isBlank(), "Missing reply");
+      require(
+          reply.codePointCount(0, reply.length()) <= MAX_CHAT_REPLY_LENGTH,
+          "Reply exceeds 2000 characters");
       if (chat.itinerary() == null) return;
       days = chat.itinerary().days();
       checkItems(chat.itinerary().unscheduled(), seen, places, trip.budget().currency());
